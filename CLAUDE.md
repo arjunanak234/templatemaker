@@ -7,6 +7,6 @@ Alur: mode Template (halaman bernama, kanvas mm/pt/px, kotak teks dan gambar pre
 - `npm start` jalankan, `npm run dist` build (electron-builder.yml).
 - Kerja di branch, lalu pull request ke main.
 
-Belum ada: import DOCX/PPTX/XLSX, anotasi gambar.
+Elemen `locked` tampil dan ikut export, tetapi tidak muncul di form Dokumen. Import: `src/import.js` (PPTX, DOCX), `importXlsx` di export.js. Anotasi: `src/annotate.js`.
 Keterbatasan: PPTX satu ukuran slide; XLSX posisi teks dibulatkan ke grid 10pt.
 Saat proses selesai, akhiri balasan dengan: ✳️ ✅ 🐙

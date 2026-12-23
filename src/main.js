@@ -10,13 +10,14 @@ async function pdf(pages){
   const body=pages.map((p,i)=>`<div style="page:p${i};position:relative;width:${p.w}pt;height:${p.h}pt;overflow:hidden;break-after:page">`+
     p.items.map(e=>{const s=`position:absolute;left:${e.x}pt;top:${e.y}pt;width:${e.w}pt;height:${e.h}pt`;
       return e.type==='image'?(e.src?`<img src="${e.src}" style="${s}">`:''):
-      `<div style="${s};font:${e.size}pt Arial;white-space:pre-wrap;overflow:hidden">${String(e.text).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`}).join('')+'</div>').join('');
+      `<div style="${s};font:${e.bold?'bold ':''}${e.size}pt Arial;color:${e.color||'#000'};text-align:${e.align||'left'};white-space:pre-wrap;overflow:hidden">${String(e.text).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`}).join('')+'</div>').join('');
   const tmp=path.join(app.getPath('temp'),'tm-export.html');
   await fs.writeFile(tmp,`<meta charset="utf-8"><style>body{margin:0}${css}</style>${body}`);
   await w.loadFile(tmp);
   const out=await w.webContents.printToPDF({preferCSSPageSize:true,printBackground:true});
   w.destroy();return out;
 }
+ipcMain.handle('import-xlsx',(_,buf)=>exporters.importXlsx(buf));
 ipcMain.handle('export',async(_,format,pages)=>{
   const r=await dialog.showSaveDialog({defaultPath:'dokumen.'+format,filters:[{name:format,extensions:[format]}]});
   if(r.canceled)return 'Dibatalkan';
