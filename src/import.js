@@ -58,7 +58,7 @@ export async function docx(buf){
     return{name:'Halaman '+(n+1),w:b.width*.75,h,items:[
       ...[...s.querySelectorAll('img')].map(e=>({type:'image',locked:locked(e),img:e.src,...r(e)})),
       ...[...s.querySelectorAll('p')].filter(e=>e.textContent.trim()).map(e=>{const c=getComputedStyle(e.querySelector('span')||e);
-        return{type:'text',locked:locked(e),text:e.textContent,...r(e),size:parseFloat(c.fontSize)*.75,color:c.color,bold:+c.fontWeight>500,align:getComputedStyle(e).textAlign}})]};
+        return{type:'text',locked:locked(e),text:e.textContent,...r(e),size:parseFloat(c.fontSize)*.75,color:c.color,bold:+c.fontWeight>500,align:getComputedStyle(e).textAlign.replace('start','left').replace('end','right'),font:c.fontFamily.split(',')[0].replace(/["']/g,'').trim()}})]};
   });
   box.remove();return pages;
 }
