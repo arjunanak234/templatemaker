@@ -1,0 +1,11 @@
+appId: id.arjunanak.templatemaker
+productName: TemplateMaker
+files: [src/**/*, package.json]
+win:
+  target: [nsis, portable]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: ${productName}-Setup-${version}.${ext}
+portable:
+  artifactName: ${productName}-Portable-${version}.${ext}

@@ -1,0 +1,12 @@
+# TemplateMaker
+Aplikasi Windows (Electron, JS tanpa bundler) untuk template dokumen. Bahasa UI dan komunikasi: Indonesia.
+
+Alur: mode Template (halaman bernama, kanvas mm/pt/px, kotak teks dan gambar presisi) -> mode Dokumen (isi lewat form, [+] gambar, crop) -> export PDF/DOCX/PPTX/XLSX.
+
+- `src/app.js` UI (satuan internal pt, px = 0,75 pt), `src/export.js` export Office, `src/main.js` PDF + dialog.
+- `npm start` jalankan, `npm run dist` build (electron-builder.yml).
+- Kerja di branch, lalu pull request ke main.
+
+Belum ada: import DOCX/PPTX/XLSX, anotasi gambar.
+Keterbatasan: PPTX satu ukuran slide; XLSX posisi teks dibulatkan ke grid 10pt.
+Saat proses selesai, akhiri balasan dengan: ✳️ ✅ 🐙
