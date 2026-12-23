@@ -6,7 +6,7 @@ exports.pptx=async pages=>{
   p.defineLayout({name:'T',width:pages[0].w/72,height:pages[0].h/72});p.layout='T';
   for(const pg of pages){const s=p.addSlide();for(const e of pg.items){
     const box={x:e.x/72,y:e.y/72,w:e.w/72,h:e.h/72};
-    if(e.type==='text')s.addText(e.text,{...box,fontSize:e.size,fontFace:'Arial',color:hex(e.color),bold:!!e.bold,align:['center','right'].includes(e.align)?e.align:'left',margin:0,valign:'top'});
+    if(e.type==='text')s.addText(e.text,{...box,fontSize:e.size,fontFace:e.font||'Arial',color:hex(e.color),bold:!!e.bold,align:['center','right','justify'].includes(e.align)?e.align:'left',margin:0,valign:'top'});
     else if(e.src)s.addImage({...box,data:e.src});
   }}
   return p.write({outputType:'nodebuffer'});
@@ -18,7 +18,7 @@ exports.docx=pages=>docx.Packer.toBuffer(new docx.Document({sections:pages.map(p
       floating:{horizontalPosition:{relative:'page',offset:Math.round(e.x*12700)},verticalPosition:{relative:'page',offset:Math.round(e.y*12700)}}}))}),
     ...pg.items.filter(e=>e.type==='text').map(e=>new docx.Paragraph({
       frame:{type:'absolute',position:{x:Math.round(e.x*20),y:Math.round(e.y*20)},width:Math.round(e.w*20),height:Math.round(e.h*20),anchor:{horizontal:'page',vertical:'page'}},
-      alignment:['center','right'].includes(e.align)?e.align:'left',children:String(e.text).split('\n').map((t,i)=>new docx.TextRun({text:t,break:i?1:0,size:Math.round(e.size*2),font:'Arial',color:hex(e.color),bold:!!e.bold}))}))]
+      alignment:{center:'center',right:'right',justify:'both'}[e.align]||'left',children:String(e.text).split('\n').map((t,i)=>new docx.TextRun({text:t,break:i?1:0,size:Math.round(e.size*2),font:e.font||'Arial',color:hex(e.color),bold:!!e.bold}))}))]
 }))}));
 exports.xlsx=async pages=>{
   const wb=new Excel.Workbook(),G=10; // grid 10pt: posisi teks dibulatkan ke grid
@@ -29,7 +29,7 @@ exports.xlsx=async pages=>{
     for(const e of pg.items){
       if(e.type==='image'){if(e.src)ws.addImage(wb.addImage({base64:e.src,extension:'png'}),{tl:{col:e.x/G,row:e.y/G},ext:{width:e.w*4/3,height:e.h*4/3}});continue}
       const r=Math.floor(e.y/G)+1,c=Math.floor(e.x/G)+1,cell=ws.getCell(r,c);
-      cell.value=e.text;cell.font={name:'Arial',size:e.size,bold:!!e.bold,color:{argb:'FF'+hex(e.color)}};cell.alignment={wrapText:true,vertical:'top'};
+      cell.value=e.text;cell.font={name:e.font||'Arial',size:e.size,bold:!!e.bold,color:{argb:'FF'+hex(e.color)}};cell.alignment={wrapText:true,vertical:'top',horizontal:['center','right','justify'].includes(e.align)?e.align:'left'};
       try{ws.mergeCells(r,c,Math.max(r,Math.ceil((e.y+e.h)/G)),Math.max(c,Math.ceil((e.x+e.w)/G)))}catch{}
     }
   });
@@ -49,7 +49,7 @@ exports.importXlsx=async buf=>{
     ws.eachRow((row,r)=>row.eachCell((cell,c)=>{
       if(cell.isMerged&&cell.master!==cell)return;
       let R=r,C=c;while(C<cols&&ws.getCell(r,C+1).master===cell)C++;while(R<rows&&ws.getCell(R+1,c).master===cell)R++;
-      if(cell.text)items.push({type:'text',x:xs[c-1],y:ys[r-1],w:xs[C]-xs[c-1],h:ys[R]-ys[r-1],text:cell.text,size:cell.font?.size||11,bold:!!cell.font?.bold,align:cell.alignment?.horizontal});
+      if(cell.text)items.push({type:'text',x:xs[c-1],y:ys[r-1],w:xs[C]-xs[c-1],h:ys[R]-ys[r-1],text:cell.text,size:cell.font?.size||11,bold:!!cell.font?.bold,align:cell.alignment?.horizontal,font:cell.font?.name});
     }));
     return{name:ws.name,w:xs[cols],h:ys[rows],items};
   });

@@ -39,7 +39,7 @@ export async function pptx(buf){
         if(!text&&!p)continue;
         const run=one(s,'a:rPr');
         items.push({type:'text',locked:depth>0,...r,text,size:(run?.getAttribute('sz')||(p?.type?.includes('itle')?4000:1800))/100,
-          bold:run?.getAttribute('b')==='1',color:color(run),align:{ctr:'center',r:'right'}[one(s,'a:pPr')?.getAttribute('algn')]});
+          bold:run?.getAttribute('b')==='1',font:one(s,'a:latin')?.getAttribute('typeface')?.replace(/^\+.*/,'')||undefined,color:color(run),align:{ctr:'center',r:'right',just:'justify'}[one(s,'a:pPr')?.getAttribute('algn')]});
       }
     }};
     for(let d=chain.length-1;d>=0;d--)await walk(one(chain[d].x,'p:spTree'),chain[d],d,{x:0,y:0,sx:1,sy:1});
