@@ -18,6 +18,17 @@ async function pdf(pages,fonts=[]){
   const out=await w.webContents.printToPDF({preferCSSPageSize:true,printBackground:true});
   w.destroy();return out;
 }
+const filters=[{name:'Template',extensions:['tmpl']}];
+const info=p=>({path:p,name:path.basename(p,'.tmpl')});
+ipcMain.handle('version',()=>app.getVersion());
+ipcMain.handle('save-tpl',async(_,json,name,file)=>{
+  if(!file?.endsWith('.tmpl')){const r=await dialog.showSaveDialog({defaultPath:name+'.tmpl',filters});if(r.canceled)return;file=r.filePath}
+  await fs.writeFile(file,json);return info(file);
+});
+ipcMain.handle('open-tpl',async(_,file)=>{
+  if(!file?.endsWith('.tmpl')){const r=await dialog.showOpenDialog({filters,properties:['openFile']});if(r.canceled)return;file=r.filePaths[0]}
+  return{...info(file),text:await fs.readFile(file,'utf8')};
+});
 ipcMain.handle('import-xlsx',(_,buf)=>exporters.importXlsx(buf));
 ipcMain.handle('export',async(_,format,pages,fonts)=>{
   const r=await dialog.showSaveDialog({defaultPath:'dokumen.'+format,filters:[{name:format,extensions:[format]}]});
