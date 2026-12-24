@@ -1,0 +1,17 @@
+name: build-windows
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci
+      - run: npm run dist
+      - name: Cek modul di dalam paket
+        shell: bash
+        env: { ELECTRON_RUN_AS_NODE: "1" }
+        run: dist/win-unpacked/TemplateMaker.exe -e "require(require('path').resolve('dist/win-unpacked/resources/app.asar/src/export.js'));console.log('PAKET OK')"
+      - uses: actions/upload-artifact@v4
+        with: { name: TemplateMaker-windows, path: dist/*.exe }
