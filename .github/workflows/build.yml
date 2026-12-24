@@ -1,5 +1,7 @@
 name: build-windows
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -15,3 +17,10 @@ jobs:
         run: dist/win-unpacked/TemplateMaker.exe -e "require(require('path').resolve('dist/win-unpacked/resources/app.asar/src/export.js'));console.log('PAKET OK')"
       - uses: actions/upload-artifact@v4
         with: { name: TemplateMaker-windows, path: dist/*.exe }
+      - name: Terbitkan ke Releases
+        if: github.event_name == 'push'
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V="v$(node -p "require('./package.json').version")"
+          gh release upload "$V" dist/*.exe --clobber || gh release create "$V" dist/*.exe --target "$GITHUB_SHA" --title "TemplateMaker $V" --generate-notes

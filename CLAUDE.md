@@ -8,6 +8,7 @@ Alur: mode Template (halaman bernama, kanvas mm/pt/px, kotak teks dan gambar pre
 - `src/app.js` UI (satuan internal pt, px = 0,75 pt), `src/export.js` export Office, `src/main.js` PDF + dialog.
 - `npm start` jalankan, `npm run dist` build (electron-builder.yml).
 - Kerja di branch, lalu pull request ke main.
+- Setiap push menerbitkan installer ke Releases dengan tag dari versi package.json; naikkan versi untuk rilis baru.
 
 Elemen `locked` tampil dan ikut export, tetapi tidak muncul di form Dokumen. Import: `src/import.js` (PPTX, DOCX), `importXlsx` di export.js. Anotasi: `src/annotate.js`.
 Keterbatasan: PPTX satu ukuran slide; XLSX posisi teks dibulatkan ke grid 10pt.
