@@ -49,7 +49,7 @@ exports.importXlsx=async buf=>{
     ws.eachRow((row,r)=>row.eachCell((cell,c)=>{
       if(cell.isMerged&&cell.master!==cell)return;
       let R=r,C=c;while(C<cols&&ws.getCell(r,C+1).master===cell)C++;while(R<rows&&ws.getCell(R+1,c).master===cell)R++;
-      if(cell.text)items.push({type:'text',x:xs[c-1],y:ys[r-1],w:xs[C]-xs[c-1],h:ys[R]-ys[r-1],text:cell.text,size:cell.font?.size||11,bold:!!cell.font?.bold,align:cell.alignment?.horizontal,font:cell.font?.name});
+      if(cell.text)items.push({type:'text',x:xs[c-1],y:ys[r-1],w:xs[C]-xs[c-1],h:ys[R]-ys[r-1],text:cell.text,size:cell.font?.size||11,bold:!!cell.font?.bold,align:cell.alignment?.horizontal,valign:{middle:'middle',bottom:'bottom'}[cell.alignment?.vertical],font:cell.font?.name});
     }));
     return{name:ws.name,w:xs[cols],h:ys[rows],items};
   });
