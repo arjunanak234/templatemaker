@@ -1,6 +1,14 @@
 // Import PPTX (baca XML) dan DOCX (render lalu ukur). Satuan hasil: pt
 const all=(e,n)=>e?[...e.getElementsByTagName(n)]:[], one=(e,n)=>all(e,n)[0];
 const b64=(z,p)=>z.file(p).async('base64').then(d=>`data:image/${p.split('.').pop().replace('jpg','jpeg').replace('svg','svg+xml')};base64,${d}`);
+// potong gambar sesuai crop di PowerPoint, lalu regangkan ke rasio kotaknya
+async function cut(url,src,r){
+  const im=new Image();im.src=url;await im.decode();
+  const v=n=>(+src?.getAttribute(n)||0)/1e5,l=v('l'),t=v('t'),sw=im.width*(1-l-v('r')),sh=im.height*(1-t-v('b'));
+  const c=Object.assign(document.createElement('canvas'),{width:Math.round(sw),height:Math.round(sw*r.h/r.w)});
+  c.getContext('2d').drawImage(im,im.width*l,im.height*t,sw,sh,0,0,c.width,c.height);
+  return c.toDataURL('image/png');
+}
 export async function pptx(buf){
   const z=await JSZip.loadAsync(buf);
   const xml=async p=>z.file(p)&&new DOMParser().parseFromString(await z.file(p).async('string'),'application/xml');
@@ -33,13 +41,23 @@ export async function pptx(buf){
       if(!r&&p)for(const up of chain.slice(1)){const m=all(up.x,'p:sp').find(q=>{const u=ph(q);return u&&(p.idx?u.idx===p.idx:u.type===p.type)});if(m&&(r=rect(m,t)))break}
       if(!r)continue;
       if(s.tagName==='p:pic'){const rid=one(s,'a:blip')?.getAttribute('r:embed'),f=c.r.find(q=>q.id===rid);
-        if(f&&/\.(png|jpe?g|gif|svg)$/i.test(f.path))items.push({type:'image',locked:depth>0,...r,img:await b64(z,f.path)});}
+        if(f&&/\.(png|jpe?g|gif|svg)$/i.test(f.path))items.push({type:'image',locked:depth>0,...r,img:await cut(await b64(z,f.path),one(s,'a:srcRect'),r)});}
       else if(s.tagName==='p:sp'){
-        const text=all(s,'a:p').map(a=>all(a,'a:t').map(q=>q.textContent).join('')).join('\n').trim();
-        if(!text&&!p)continue;
-        const run=one(s,'a:rPr');
-        items.push({type:'text',locked:depth>0,...r,text,size:(run?.getAttribute('sz')||(p?.type?.includes('itle')?4000:1800))/100,
-          bold:run?.getAttribute('b')==='1',font:one(s,'a:latin')?.getAttribute('typeface')?.replace(/^\+.*/,'')||undefined,color:color(run),align:{ctr:'center',r:'right',just:'justify'}[one(s,'a:pPr')?.getAttribute('algn')]});
+        const spPr=one(s,'p:spPr'),fill=spPr&&[...spPr.children].find(q=>q.tagName==='a:solidFill');
+        if(fill){const col=color(spPr);if(col){const cv=Object.assign(document.createElement('canvas'),{width:8,height:8}),g=cv.getContext('2d');g.fillStyle=col;g.fillRect(0,0,8,8);items.push({type:'image',locked:true,...r,img:cv.toDataURL()})}}
+        const text=all(s,'a:p').map(a=>[...a.children].map(q=>q.tagName==='a:br'?'\n':one(q,'a:t')?.textContent||'').join('')).join('\n').replace(/\n+$/,'');
+        if(!text.trim()&&!p)continue;
+        // gaya diwarisi: kotak di slide -> layout -> master -> txStyles
+        const up=p?chain.slice(depth+1).map(u=>all(u.x,'p:sp').find(q=>{const v=ph(q);return v&&(p.idx?v.idx===p.idx:v.type===p.type)})).filter(Boolean):[];
+        const style=one(chain.at(-1).x,p?(p.type?.includes('itle')?'p:titleStyle':'p:bodyStyle'):'p:otherStyle');
+        const levels=[...[s,...up].map(q=>one(one(q,'a:lstStyle'),'a:lvl1pPr')),one(style,'a:lvl1pPr')];
+        const first=(els,n)=>els.map(q=>q?.getAttribute(n)).find(v=>v!=null);
+        const runs=[one(s,'a:rPr'),...levels.map(q=>one(q,'a:defRPr'))],paras=[one(s,'a:pPr'),...levels],bodies=[s,...up].map(q=>one(q,'a:bodyPr'));
+        const face=runs.map(q=>one(q,'a:latin')?.getAttribute('typeface')).find(Boolean);
+        const font=face?.startsWith('+')?one(one(theme,face.includes('mj')?'a:majorFont':'a:minorFont'),'a:latin')?.getAttribute('typeface'):face;
+        items.push({type:'text',locked:depth>0,...r,text,size:(first(runs,'sz')||1800)/100,bold:first(runs,'b')==='1',font:font||undefined,
+          color:runs.map(q=>q&&color(q)).find(Boolean),align:{ctr:'center',r:'right',just:'justify'}[first(paras,'algn')],
+          valign:{ctr:'middle',b:'bottom'}[first(bodies,'anchor')],pad:[['lIns',91440],['tIns',45720],['rIns',91440],['bIns',45720]].map(([n,d])=>(first(bodies,n)??d)/12700)});
       }
     }};
     for(let d=chain.length-1;d>=0;d--)await walk(one(chain[d].x,'p:spTree'),chain[d],d,{x:0,y:0,sx:1,sy:1});

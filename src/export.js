@@ -6,7 +6,7 @@ exports.pptx=async pages=>{
   p.defineLayout({name:'T',width:pages[0].w/72,height:pages[0].h/72});p.layout='T';
   for(const pg of pages){const s=p.addSlide();for(const e of pg.items){
     const box={x:e.x/72,y:e.y/72,w:e.w/72,h:e.h/72};
-    if(e.type==='text')s.addText(e.text,{...box,fontSize:e.size,fontFace:e.font||'Arial',color:hex(e.color),bold:!!e.bold,align:['center','right','justify'].includes(e.align)?e.align:'left',margin:0,valign:'top'});
+    if(e.type==='text')s.addText(e.text,{...box,fontSize:e.size,fontFace:e.font||'Arial',color:hex(e.color),bold:!!e.bold,align:['center','right','justify'].includes(e.align)?e.align:'left',margin:(([l,t,r,b])=>[l,r,b,t])(e.pad||[0,0,0,0]),valign:e.valign||'top'});
     else if(e.src)s.addImage({...box,data:e.src});
   }}
   return p.write({outputType:'nodebuffer'});

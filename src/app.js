@@ -33,10 +33,10 @@ const addFont=async f=>document.fonts.add(await new FontFace(f.name,`url(${f.dat
 for(const f of fonts)await addFont(f).catch(()=>{});
 if(!templates.length)templates.push(blank());
 
-function mark(){undo.push([templates.slice(),doc.slice()]);if(undo.length>60)undo.shift();redo=[]}
+function mark(){undo.push([templates.slice(),doc.slice(),meta]);if(undo.length>60)undo.shift();redo=[]}
 function change(fn){mark();if(page())list()[cur]=clone(page());fn(page());render()}
 function travel(from,into){
-  if(!from.length)return;into.push([templates.slice(),doc.slice()]);[templates,doc]=from.pop();
+  if(!from.length)return;into.push([templates.slice(),doc.slice(),meta]);[templates,doc,meta]=from.pop();
   cur=Math.max(0,Math.min(cur,list().length-1));sel.clear();render();
 }
 onkeydown=e=>{
@@ -78,15 +78,36 @@ async function importFile(f){
       }
     }else pages=ext==='xlsx'?await window.api.importXlsx(buf):await imp[ext](buf);
     if(!pages.length)throw Error('tidak ada halaman');
-    addPages(pages);
+    const picked=await choosePages(f.name,pages);if(!picked.length)return;
+    mark();mode='template';templates=picked;meta={name:f.name.replace(/\.\w+$/,'')};cur=0;sel.clear();zoom=null;render();
   }catch(x){alert('Import gagal: '+x.message)}
+}
+function node(e,k){
+  const d=h('div',{className:'el'});
+  Object.assign(d.style,{left:e.x*k+'px',top:e.y*k+'px',width:e.w*k+'px',height:e.h*k+'px',fontSize:(e.size||12)*k+'px',color:e.color||'',fontWeight:e.bold?'bold':'',textAlign:e.align||'left',fontFamily:`"${e.font||'Arial'}"`,
+    padding:(e.pad||[0,0,0,0]).map((_,i,a)=>a[[1,2,3,0][i]]*k+'px').join(' '),justifyContent:{middle:'center',bottom:'flex-end'}[e.valign]||'flex-start'});
+  return d;
+}
+const PH='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80"><rect width="100" height="80" fill="#e2e4e7"/><circle cx="68" cy="25" r="8" fill="#8c8f94"/><path d="M10 65L36 30L55 55L65 44L90 65Z" fill="#8c8f94"/></svg>');
+function choosePages(name,pages){
+  return new Promise(done=>{
+    const boxes=pages.map(()=>h('input',{type:'checkbox',checked:true}));
+    const thumbs=pages.map((p,i)=>{const k=150/p.w,t=h('div',{className:'thumb'});t.style.height=p.h*k+'px';
+      for(const e of p.items){const d=node(e,k);d.append(e.type==='text'?h('div',{textContent:e.text}):e.img?h('img',{src:e.img}):'');t.append(d)}
+      return h('label',{className:'pick'},t,h('span',{},boxes[i],` ${i+1}. ${p.name}`))});
+    let result=[];
+    const d=h('dialog',{},h('h3',{textContent:`Pilih halaman dari ${name}`}),
+      row(btn('Pilih semua',()=>boxes.forEach(b=>b.checked=true)),btn('Kosongkan',()=>boxes.forEach(b=>b.checked=false))),h('div',{id:'thumbs'},...thumbs),
+      row(btn('Buat template',()=>{result=pages.filter((_,i)=>boxes[i].checked);d.close()}),btn('Batal',()=>d.close())));
+    d.onclose=()=>{d.remove();done(result)};document.body.append(d);d.showModal();
+  });
 }
 function add(type){
   change(p=>{p.items.push({type,label:(type==='text'?'Teks ':'Gambar ')+(p.items.length+1),x:36,y:36,w:200,h:type==='text'?40:150,size:12,text:'Teks'});sel=new Set([p.items.length-1])});
 }
 async function exportDoc(f){
   if(!doc.length)return alert('Tambahkan halaman di mode Dokumen dulu');
-  const pages=await Promise.all(doc.map(async p=>({...p,items:await Promise.all(p.items.map(async e=>e.type==='image'?{...e,img:null,notes:null,src:await crop(e)}:e))})));
+  const pages=await Promise.all(doc.map(async p=>({...p,items:await Promise.all(p.items.map(async e=>e.type==='image'?{...e,img:null,notes:null,src:await crop(e)||h('canvas',{width:Math.max(1,Math.round(e.w)),height:Math.max(1,Math.round(e.h))}).toDataURL('image/png')}:e))})));
   alert(await window.api.export(f,pages,fonts).catch(e=>'Gagal: '+e.message));
 }
 // file template (.tmpl)
@@ -101,7 +122,9 @@ async function useTpl(t,path){
   for(const f of t.fonts||[])if(!fonts.some(x=>x.name===f.name)){await addFont(f);fonts.push(f);store().put(fonts,'fonts')}
   mark();sel.clear();zoom=null;
   if(mode==='template'){templates=fresh(t.pages);meta={name:t.name,path};cur=0}
-  else{cur=doc.length;doc.push(...fresh(t.pages,{tpl:t.name,gid:uid()}))}
+  else{cur=doc.length;const g=uid(),ps=fresh(t.pages,{tpl:t.name,gid:g});
+    for(const p of ps)for(const e of p.items)if(e.type==='image'&&!e.locked){for(const k of ['notes','zoom','px','py','rot','fh','fv'])delete e[k];e.img=null}
+    doc.push(...ps)}
 }
 async function openTpl(path){
   try{const r=await window.api.openTpl(path);if(!r)return;const t=JSON.parse(r.text);if(!t.pages?.length)throw Error('bukan file template');
@@ -162,44 +185,51 @@ function imageTools(e,i){
   return[...out,btn('Annotate',async()=>{const t={...e,notes:[...e.notes||[]]};annotate(t,await crop(e,false),()=>set({notes:t.notes}))}),
     h('small',{},'Geser gambar di kanvas untuk mengatur crop.'),
     slider('Zoom gambar',e.zoom||1,1,5,.01,(v,q)=>q.items[i].zoom=v),
+    slider('Geser X',e.px??.5,0,1,.01,(v,q)=>q.items[i].px=v),slider('Geser Y',e.py??.5,0,1,.01,(v,q)=>q.items[i].py=v),
     slider(`Putar ${e.rot||0}°`,e.rot||0,-180,180,1,(v,q)=>q.items[i].rot=v),field('Derajat',e.rot||0,(v,q)=>q.items[i].rot=Math.round(v)),
     row(btn('⟲ 90°',()=>set({rot:((e.rot||0)+270)%360})),btn('⟳ 90°',()=>set({rot:((e.rot||0)+90)%360}))),
     row(btn('Flip ↔',()=>set({fh:!e.fh})),btn('Flip ↕',()=>set({fv:!e.fv}))),
     btn('Reset crop',()=>set({px:.5,py:.5,zoom:1,rot:0,fh:false,fv:false}))];
 }
-function textTools(e){
-  const all=(k,v)=>change(q=>sel.forEach(i=>q.items[i][k]=v));
-  return[h('label',{},'Font',choose([...new Set(['Arial','Calibri','Times New Roman','Georgia','Verdana','Segoe UI','Courier New',...fonts.map(f=>f.name),e.font||'Arial'])],e.font||'Arial',v=>all('font',v))),
+function textTools(e,ids=[...sel]){
+  const all=(k,v)=>change(q=>ids.forEach(i=>q.items[i][k]=v));
+  const group=(key,def,opts)=>row(...opts.map(([v,t])=>{const b=btn(t,()=>all(key,v));if((e[key]||def)===v)b.className='on';return b}));
+  return[h('small',{},'Perataan teks'),group('align','left',[['left','Kiri'],['center','Tengah'],['right','Kanan'],['justify','Justify']]),
+    group('valign','top',[['top','Atas'],['middle','Tengah ↕'],['bottom','Bawah']]),
+    h('label',{},'Font',choose([...new Set(['Arial','Calibri','Times New Roman','Georgia','Verdana','Segoe UI','Courier New',...fonts.map(f=>f.name),e.font||'Arial'])],e.font||'Arial',v=>all('font',v))),
     btn('Import font',()=>pick('.ttf,.otf,.woff,.woff2',async f=>{try{const x={name:f.name.replace(/\.\w+$/,''),data:await dataURL(f)};await addFont(x);fonts.push(x);store().put(fonts,'fonts');all('font',x.name)}catch{alert('Font tidak bisa dibaca')}})),
-    h('label',{},'Perataan teks',choose(ALIGN,e.align||'left',v=>all('align',v))),
-    field('Font (pt)',e.size||12,v=>sel.forEach(i=>page().items[i].size=v)),
+    field('Font (pt)',e.size||12,v=>ids.forEach(i=>page().items[i].size=v)),
     h('label',{},'Warna',h('input',{type:'color',value:/^#[0-9a-f]{6}$/i.test(e.color)?e.color:'#000000',onchange:v=>all('color',v.target.value)}))];
 }
-const textbox=(e,i)=>[h('small',{},e.label||'Teks'),h('textarea',{value:e.text,onchange:v=>change(q=>q.items[i].text=v.target.value)})];
+// ubah isi teks tanpa membangun ulang panel, supaya fokus tidak hilang
+const textbox=(e,i,label=e.label||'Teks')=>[h('small',{},label),h('textarea',{value:e.text,onchange:v=>{mark();list()[cur]=clone(page());page().items[i].text=v.target.value;save();stage()}})];
 function panel(){
-  const a=$('#panel'),p=page(),T=mode==='template';a.replaceChildren();if(!p)return a.append('Tambahkan file template dari sidebar.');
+  const a=$('#panel'),p=page(),T=mode==='template',top=a.scrollTop;a.replaceChildren();if(!p)return a.append('Tambahkan file template dari sidebar.');
   const i=[...sel][0],e=p.items[i];
   if(T){
     const size=(label,k)=>field(`${label} (${unit})`,+(p[k]/U[unit]).toFixed(3),(v,q)=>q[k]=Math.max(1,v*U[unit]));
     const lockAll=v=>change(q=>q.items.forEach(x=>x.locked=v));
     if(!e)return a.append(title('Halaman'),field('Nama halaman',p.name,(v,q)=>q.name=v,'text'),h('label',{},'Satuan',choose(Object.keys(U),unit,v=>{unit=v;render()})),size('Lebar kanvas','w'),size('Tinggi kanvas','h'),
       btn('🔒 Mark Page as Locked',()=>lockAll(true)),btn('🔓 Buka semua kunci',()=>lockAll(false)));
-    const items=[...sel].map(j=>p.items[j]);
-    a.append(title('Elemen'),h('label',{},'Terkunci',h('input',{type:'checkbox',checked:items.every(x=>x.locked),onchange:v=>change(q=>sel.forEach(j=>q.items[j].locked=v.target.checked))})),
-      h('label',{},'Ratakan terhadap',choose(['kanvas','seleksi'],to,v=>to=v)),
+    const items=[...sel].map(j=>p.items[j]),texts=[...sel].filter(j=>p.items[j].type==='text');
+    a.append(title('Elemen'),h('label',{},'Terkunci',h('input',{type:'checkbox',checked:items.every(x=>x.locked),onchange:v=>change(q=>sel.forEach(j=>q.items[j].locked=v.target.checked))})));
+    if(texts.length)a.append(...textTools(p.items[texts[0]],texts));
+    a.append(h('label',{},'Ratakan kotak ke',choose(['kanvas','seleksi'],to,v=>to=v)),
       row(btn('⇤',()=>align('x','w',0)),btn('↔ Center H',()=>align('x','w',.5)),btn('⇥',()=>align('x','w',1))),
       row(btn('⤒',()=>align('y','h',0)),btn('↕ Center V',()=>align('y','h',.5)),btn('⤓',()=>align('y','h',1))),
       row(btn('Naikkan layer',()=>move(1)),btn('Turunkan layer',()=>move(-1))));
-    if(items.some(x=>x.type==='text'))a.append(...textTools(e));
     if(sel.size===1){
       const num=(label,k)=>field(`${label} (${unit})`,+(e[k]/U[unit]).toFixed(3),(v,q)=>q.items[i][k]=k==='w'||k==='h'?Math.max(1,v*U[unit]):v*U[unit]);
       a.append(field('Nama layer',e.label||'',(v,q)=>q.items[i].label=v,'text'),num('X','x'),num('Y','y'),num('Lebar','w'),num('Tinggi','h'),...(e.type==='image'?imageTools(e,i):textbox(e,i)));
     }
     a.append(btn('Hapus elemen',()=>change(q=>{q.items=q.items.filter((_,j)=>!sel.has(j));sel.clear()})));
   }else{
-    if(e&&!e.locked)return a.append(title(e.label||'Elemen'),...(e.type==='image'?imageTools(e,i):[...textbox(e,i),...textTools(e)]));
-    a.append(title('Isi halaman'),...p.items.flatMap((x,j)=>x.locked?[]:x.type==='text'?textbox(x,j):[btn(`${x.img?'Ganti':'+'} ${x.label||'Gambar'}`,()=>setImage(j))]));
+    const of=type=>p.items.map((x,j)=>[x,j]).filter(([x])=>!x.locked&&x.type===type);
+    const texts=of('text'),images=of('image'),name=(x,n,t)=>`${t} ${n+1}${x.label?' · '+x.label:''}`;
+    a.append(title('Isi halaman'),...texts.flatMap(([x,j],n)=>textbox(x,j,name(x,n,'Teks'))),...images.map(([x,j],n)=>btn(`${x.img?'✓':'+'} ${name(x,n,'Gambar')}`,()=>setImage(j))),title('Edit'),
+      ...[...texts.map((v,n)=>[...v,n,'Teks']),...images.map((v,n)=>[...v,n,'Gambar'])].map(([x,j,n,t])=>h('fieldset',{className:sel.has(j)?'on':''},h('legend',{},name(x,n,t)),...(t==='Teks'?textTools(x,[j]):imageTools(x,j)))));
   }
+  a.scrollTop=top;
 }
 let scale=1,seq=0;
 function setZoom(f){zoom=Math.min(8,Math.max(.1,scale*f));stage()}
@@ -211,16 +241,31 @@ async function stage(){
   const k=zoom||Math.max(.1,Math.min((v.clientWidth-48)/p.w,(v.clientHeight-80)/p.h));
   const box=(e,d)=>(Object.assign(d.style,{left:e.x*k+'px',top:e.y*k+'px',width:e.w*k+'px',height:e.h*k+'px'}),d);
   const nodes=await Promise.all(p.items.map(async(e,i)=>{
-    const d=box(e,h('div',{className:'el'}));d.dataset.i=i;
-    Object.assign(d.style,{fontSize:e.size*k+'px',color:e.color||'',fontWeight:e.bold?'bold':'',textAlign:e.align||'left',fontFamily:`"${e.font||'Arial'}"`});
-    if(e.type==='text')d.textContent=e.text;
-    else d.append(e.img?h('img',{src:await crop(e)}):h('div',{className:'plus',textContent:'+'}));
+    const d=node(e,k);d.dataset.i=i;
+    if(e.type==='text')d.append(h('div',{textContent:e.text}));
+    else d.append(e.img?h('img',{src:await crop(e)}):mode==='document'?h('img',{src:PH}):h('div',{className:'plus',textContent:'+'}));
     d.onpointerdown=ev=>down(ev,i,k);
     return d;
   }));
   if(n!==seq)return; // sudah ada render yang lebih baru
   scale=k;$('#pct').textContent=Math.round(k*100)+'%';s.style.width=p.w*k+'px';s.style.height=p.h*k+'px';
-  s.replaceChildren(...nodes,...[...sel].filter(i=>p.items[i]).map(i=>box(p.items[i],h('div',{className:'mark'}))));
+  s.replaceChildren(...nodes,...[...sel].filter(i=>p.items[i]).map(i=>box(p.items[i],h('div',{className:'mark'}))),...handles(p,k));
+}
+function handles(p,k){
+  const i=[...sel][0],e=p.items[i];if(mode!=='template'||sel.size!==1||!e)return[];
+  return['nw','n','ne','e','se','s','sw','w'].map(dir=>{
+    const has=c=>dir.includes(c),d=h('div',{className:'handle'});
+    Object.assign(d.style,{left:(e.x+e.w*(has('w')?0:has('e')?1:.5))*k+'px',top:(e.y+e.h*(has('n')?0:has('s')?1:.5))*k+'px',cursor:dir+'-resize'});
+    d.onpointerdown=ev=>{ev.preventDefault();let r;
+      const el=$(`.el[data-i="${i}"]`),mk=$('.mark');
+      onpointermove=m=>{const dx=(m.clientX-ev.clientX)/k,dy=(m.clientY-ev.clientY)/k;
+        const w=Math.max(5,e.w+(has('e')?dx:has('w')?-dx:0)),ht=Math.max(5,e.h+(has('s')?dy:has('n')?-dy:0));
+        r={x:has('w')?e.x+e.w-w:e.x,y:has('n')?e.y+e.h-ht:e.y,w,h:ht};
+        for(const n of [el,mk])Object.assign(n.style,{left:r.x*k+'px',top:r.y*k+'px',width:r.w*k+'px',height:r.h*k+'px'})};
+      onpointerup=()=>{onpointermove=onpointerup=null;if(r)change(q=>{for(const c in r)q.items[i][c]=+r[c].toFixed(2)})};
+    };
+    return d;
+  });
 }
 function down(ev,i,k){
   ev.preventDefault();document.activeElement.blur();
