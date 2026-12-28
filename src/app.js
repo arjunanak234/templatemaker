@@ -40,7 +40,9 @@ function travel(from,into){
   cur=Math.max(0,Math.min(cur,list().length-1));sel.clear();render();
 }
 onkeydown=e=>{
-  if(!e.ctrlKey||/INPUT|TEXTAREA/.test(e.target.tagName))return;const k=e.key.toLowerCase();
+  if(/INPUT|TEXTAREA/.test(e.target.tagName))return;const k=e.key.toLowerCase();
+  if(k==='delete'&&mode==='template')return delEl();if(!e.ctrlKey)return;
+  if(k==='c')return copyEl();if(k==='v')return pasteEl();if(k==='d'){e.preventDefault();return pasteEl([...sel].map(i=>page().items[i]))}
   if(k==='z'&&!e.shiftKey)travel(undo,redo);else if(k==='y'||k==='z')travel(redo,undo);else return;e.preventDefault();
 };
 
@@ -65,40 +67,73 @@ function fit(e,W,H,im){
   return{t,k,rx:im.width*k-bw,ry:im.height*k-bh};
 }
 function addPages(pages){mark();cur=templates.length;templates.push(...pages);sel.clear();render()}
+async function pdfPage(p,name){
+  const v=p.getViewport({scale:1}),big=p.getViewport({scale:2}),c=h('canvas',{width:big.width,height:big.height}),g=c.getContext('2d'),ink=[];
+  g.fillText=function(s,x,y){const m=this.getTransform();ink.push([(m.a*x+m.c*y+m.e)/2,(m.b*x+m.d*y+m.f)/2,this.fillStyle])};g.strokeText=()=>{};
+  await p.render({canvasContext:g,viewport:big}).promise;
+  const items=[{type:'image',locked:true,img:c.toDataURL('image/jpeg',.92),x:0,y:0,w:v.width,h:v.height}];let last;
+  for(const t of (await p.getTextContent()).items){
+    if(!t.str)continue;
+    const m=pdfjs.Util.transform(v.transform,t.transform),size=+Math.hypot(m[2],m[3]).toFixed(1),x=m[4],base=m[5];
+    let face='';try{face=p.commonObjs.get(t.fontName).name.replace(/^\w+\+/,'')}catch{}
+    const color=ink.reduce((a,q)=>{const d=Math.hypot(q[0]-x,q[1]-base);return d<a[0]?[d,q[2]]:a},[size*2,'#000000'])[1];
+    const r={t:t.str,size,bold:/bold|black|heavy/i.test(face),italic:/italic|oblique/i.test(face),color,font:face.split(/[-,]/)[0]||'Arial'};
+    if(last&&Math.abs(last.base-base)<size*.3&&x-last.end<size&&x>=last.end-size){const e=last.e;e.runs.push(r);e.text+=r.t;last.end=x+t.width;e.w=last.end-e.x+2}
+    else if(t.str.trim()){const e={type:'text',x,y:base-size*.95,w:t.width+2,h:size*1.2,text:r.t,runs:[r],size,font:r.font,color,nowrap:true};items.push(e);last={e,base,end:x+t.width}}
+  }
+  return{name,w:v.width,h:v.height,items};
+}
 async function importFile(f){
   try{
     const ext=f.name.split('.').pop().toLowerCase(),buf=await f.arrayBuffer();let pages=[];
     if(ext==='pdf'){
       const pdf=await pdfjs.getDocument({data:buf}).promise;
-      for(let i=1;i<=pdf.numPages;i++){
-        const p=await pdf.getPage(i),v=p.getViewport({scale:1}),big=p.getViewport({scale:2});
-        const c=h('canvas',{width:big.width,height:big.height});
-        await p.render({canvasContext:c.getContext('2d'),viewport:big}).promise;
-        pages.push({name:`${f.name} ${i}`,w:v.width,h:v.height,items:[{type:'image',locked:true,img:c.toDataURL('image/jpeg',.9),x:0,y:0,w:v.width,h:v.height}]});
-      }
+      for(let i=1;i<=pdf.numPages;i++)pages.push(await pdfPage(await pdf.getPage(i),`${f.name} ${i}`));
     }else pages=ext==='xlsx'?await window.api.importXlsx(buf):await imp[ext](buf);
     if(!pages.length)throw Error('tidak ada halaman');
     const picked=await choosePages(f.name,pages);if(!picked.length)return;
     mark();mode='template';templates=picked;meta={name:f.name.replace(/\.\w+$/,'')};cur=0;sel.clear();zoom=null;render();
   }catch(x){alert('Import gagal: '+x.message)}
 }
+const KEYS=[['bold','B'],['italic','I'],['underline','U'],['strike','S']];
+const runs=e=>(e.runs||[{t:e.text}]).map(r=>({...e,...r}));
+const deco=r=>[r.underline&&'underline',r.strike&&'line-through'].filter(Boolean).join(' ')||'none';
+const spans=(e,k)=>h('div',{},...runs(e).map(r=>{const s=h('span',{textContent:r.t});Object.assign(s.style,{fontSize:(r.size||12)*k+'px',fontWeight:r.bold?'bold':'normal',fontStyle:r.italic?'italic':'normal',textDecoration:deco(r),color:r.color||'',fontFamily:`"${r.font||'Arial'}"`});return s}));
+const setStyle=(t,key,v)=>{t[key]=v;t.runs?.forEach(r=>delete r[key])};
+// ganti isi teks tanpa membuang gaya per huruf
+function retext(e,t){
+  if(e.runs){const st=e.runs.flatMap(r=>Array.from(r.t,()=>r)),a=[...e.text],b=[...t];let p=0,q=0;
+    while(p<a.length&&a[p]===b[p])p++;while(q<a.length-p&&q<b.length-p&&a.at(-1-q)===b.at(-1-q))q++;
+    const out=[];let last;b.forEach((c,i)=>{const r=st[i<p?i:i>=b.length-q?a.length-b.length+i:Math.max(0,p-1)]||e.runs[0];if(r===last)out.at(-1).t+=c;else out.push({...r,t:c});last=r});e.runs=out}
+  e.text=t;
+}
+let clip=[],snap=false,grid=false;
+const copyEl=()=>{clip=[...sel].map(i=>clone(page().items[i]))};
+const pasteEl=(src=clip)=>{if(!src.length||!page())return;change(p=>{const n=p.items.length;p.items.push(...src.map(e=>({...clone(e),x:e.x+10,y:e.y+10,locked:false})));sel=new Set(src.map((_,i)=>n+i))})};
+const delEl=()=>sel.size&&change(q=>{q.items=q.items.filter((e,j)=>!sel.has(j));sel.clear()});
+const dupPage=()=>{if(!page())return;mark();const c={...clone(page()),id:uid()};c.name+=' (salinan)';list().splice(cur+1,0,c);show(cur+1)};
+const delPage=()=>{if(!page())return;mark();list().splice(cur,1);if(!templates.length)templates.push(blank());show(Math.max(0,Math.min(cur,list().length-1)))};
+const importFont=()=>pick('.ttf,.otf,.woff,.woff2',async f=>{try{const x={name:f.name.replace(/\.\w+$/,''),data:await dataURL(f)};await addFont(x);fonts.push(x);store().put(fonts,'fonts');render()}catch{alert('Font tidak bisa dibaca')}});
+const importMenu=()=>h('details',{},h('summary',{textContent:'[+] Import'}),btn('Import file template',()=>openTpl()),btn('Import font',importFont));
 function node(e,k){
   const d=h('div',{className:'el'});
   Object.assign(d.style,{left:e.x*k+'px',top:e.y*k+'px',width:e.w*k+'px',height:e.h*k+'px',fontSize:(e.size||12)*k+'px',color:e.color||'',fontWeight:e.bold?'bold':'',textAlign:e.align||'left',fontFamily:`"${e.font||'Arial'}"`,
-    padding:(e.pad||[0,0,0,0]).map((_,i,a)=>a[[1,2,3,0][i]]*k+'px').join(' '),justifyContent:{middle:'center',bottom:'flex-end'}[e.valign]||'flex-start'});
+    padding:(e.pad||[0,0,0,0]).map((_,i,a)=>a[[1,2,3,0][i]]*k+'px').join(' '),lineHeight:e.line||1.2,whiteSpace:e.nowrap?'pre':'pre-wrap',transform:e.angle?`rotate(${e.angle}deg)`:'',justifyContent:{middle:'center',bottom:'flex-end'}[e.valign]||'flex-start'});
   return d;
 }
 const PH='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 80"><rect width="100" height="80" fill="#e2e4e7"/><circle cx="68" cy="25" r="8" fill="#8c8f94"/><path d="M10 65L36 30L55 55L65 44L90 65Z" fill="#8c8f94"/></svg>');
+const noPad=e=>{if(!e.pad)return;const [l,t,r,b]=e.pad;Object.assign(e,{x:e.x+l,y:e.y+t,w:e.w-l-r,h:e.h-t-b,pad:null})};
 function choosePages(name,pages){
   return new Promise(done=>{
     const boxes=pages.map(()=>h('input',{type:'checkbox',checked:true}));
     const thumbs=pages.map((p,i)=>{const k=150/p.w,t=h('div',{className:'thumb'});t.style.height=p.h*k+'px';
-      for(const e of p.items){const d=node(e,k);d.append(e.type==='text'?h('div',{textContent:e.text}):e.img?h('img',{src:e.img}):'');t.append(d)}
+      for(const e of p.items){const d=node(e,k);d.append(e.type==='text'?spans(e,k):e.img?h('img',{src:e.img}):'');t.append(d)}
       return h('label',{className:'pick'},t,h('span',{},boxes[i],` ${i+1}. ${p.name}`))});
-    let result=[];
+    let result=[];const bare=h('input',{type:'checkbox'});
     const d=h('dialog',{},h('h3',{textContent:`Pilih halaman dari ${name}`}),
       row(btn('Pilih semua',()=>boxes.forEach(b=>b.checked=true)),btn('Kosongkan',()=>boxes.forEach(b=>b.checked=false))),h('div',{id:'thumbs'},...thumbs),
-      row(btn('Buat template',()=>{result=pages.filter((_,i)=>boxes[i].checked);d.close()}),btn('Batal',()=>d.close())));
+      h('label',{},bare,'Tanpa margin teks (kotak jadi pas dengan teks)'),
+      row(btn('Buat template',()=>{result=pages.filter((_,i)=>boxes[i].checked);if(bare.checked)result.forEach(p=>p.items.forEach(noPad));d.close()}),btn('Batal',()=>d.close())));
     d.onclose=()=>{d.remove();done(result)};document.body.append(d);d.showModal();
   });
 }
@@ -152,17 +187,17 @@ function side(){
   if(T){
     top.push(title('File template'),h('input',{value:meta.name,onchange:e=>{meta.name=e.target.value||'Template';render()}}),
       row(btn('Simpan',()=>saveTpl(false)),btn('Simpan sebagai',()=>saveTpl(true))),
-      row(btn('Baru',()=>{mark();templates=[];templates.push(blank());meta={name:'Template baru'};show(0)}),btn('Browse…',()=>openTpl())),...recents(),
+      importMenu(),row(btn('Baru',()=>{mark();templates=[];templates.push(blank());meta={name:'Template baru'};show(0)}),btn('Browse…',()=>openTpl())),...recents(),
       ...(lib.length?[title('Pustaka versi lama'),...lib.map(t=>btn(t.name,async()=>{await useTpl(t);render()}))]:[]),
       title('Halaman'),listbox(templates.map((t,i)=>[String(i),`${i+1}. ${t.name}`]),String(cur),v=>show(+v)),
-      row(btn('+ Halaman',()=>addPages([blank()])),btn('Hapus halaman',()=>{mark();templates.splice(cur,1);if(!templates.length)templates.push(blank());show(0)})),
+      row(btn('+ Halaman',()=>addPages([blank()])),btn('Salin halaman',dupPage),btn('Hapus halaman',delPage)),
       btn('Import PDF/DOCX/PPTX/XLSX',()=>pick('.pdf,.docx,.pptx,.xlsx',importFile)),row(btn('+ Teks',()=>add('text')),btn('+ Gambar',()=>add('image'))));
   }else{
-    top.push(btn('[+] Tambah file template (Browse…)',()=>openTpl()),...recents());
+    top.push(importMenu(),...recents());
     if(p){const groups=[...new Map(doc.map(x=>[gid(x),x.tpl||x.name]))],mine=doc.map((x,i)=>[x,i]).filter(([x])=>gid(x)===gid(p));
       top.push(title('Template di dokumen'),listbox(groups,gid(p),v=>show(doc.findIndex(x=>gid(x)===v)),3),
         btn('Hapus template ini',()=>{mark();doc=doc.filter(x=>gid(x)!==gid(p));show(0)}),
-        title('Halaman'),listbox(mine.map(([x,i])=>[String(i),x.name]),String(cur),v=>show(+v),4),
+        title('Halaman'),listbox(mine.map(([x,i])=>[String(i),x.name]),String(cur),v=>show(+v),4),row(btn('Salin halaman',dupPage),btn('Hapus halaman',delPage)),
         title('Export'),row(...['pdf','docx','pptx','xlsx'].map(f=>btn(f,()=>exportDoc(f)))));
     }
   }
@@ -192,17 +227,17 @@ function imageTools(e,i){
     btn('Reset crop',()=>set({px:.5,py:.5,zoom:1,rot:0,fh:false,fv:false}))];
 }
 function textTools(e,ids=[...sel]){
-  const all=(k,v)=>change(q=>ids.forEach(i=>q.items[i][k]=v));
+  const all=(k,v)=>change(q=>ids.forEach(i=>setStyle(q.items[i],k,v)));
   const group=(key,def,opts)=>row(...opts.map(([v,t])=>{const b=btn(t,()=>all(key,v));if((e[key]||def)===v)b.className='on';return b}));
-  return[h('small',{},'Perataan teks'),group('align','left',[['left','Kiri'],['center','Tengah'],['right','Kanan'],['justify','Justify']]),
+  return[row(...KEYS.map(([key,t])=>{const on=runs(e).every(r=>r[key]),b=btn(t,()=>all(key,!on),key);if(on)b.className='on';return b})),
+    ...(e.pad?[btn('Hapus margin teks',()=>change(q=>ids.forEach(i=>noPad(q.items[i]))))]:[]),h('small',{},'Perataan teks'),group('align','left',[['left','Kiri'],['center','Tengah'],['right','Kanan'],['justify','Justify']]),
     group('valign','top',[['top','Atas'],['middle','Tengah ↕'],['bottom','Bawah']]),
     h('label',{},'Font',choose([...new Set(['Arial','Calibri','Times New Roman','Georgia','Verdana','Segoe UI','Courier New',...fonts.map(f=>f.name),e.font||'Arial'])],e.font||'Arial',v=>all('font',v))),
-    btn('Import font',()=>pick('.ttf,.otf,.woff,.woff2',async f=>{try{const x={name:f.name.replace(/\.\w+$/,''),data:await dataURL(f)};await addFont(x);fonts.push(x);store().put(fonts,'fonts');all('font',x.name)}catch{alert('Font tidak bisa dibaca')}})),
-    field('Font (pt)',e.size||12,v=>ids.forEach(i=>page().items[i].size=v)),
+    field('Font (pt)',e.size||12,(v,q)=>ids.forEach(i=>setStyle(q.items[i],'size',v))),
     h('label',{},'Warna',h('input',{type:'color',value:/^#[0-9a-f]{6}$/i.test(e.color)?e.color:'#000000',onchange:v=>all('color',v.target.value)}))];
 }
 // ubah isi teks tanpa membangun ulang panel, supaya fokus tidak hilang
-const textbox=(e,i,label=e.label||'Teks')=>[h('small',{},label),h('textarea',{value:e.text,onchange:v=>{mark();list()[cur]=clone(page());page().items[i].text=v.target.value;save();stage()}})];
+const textbox=(e,i,label=e.label||'Teks')=>[h('small',{},label),h('textarea',{value:e.text,onchange:v=>{mark();list()[cur]=clone(page());retext(page().items[i],v.target.value);save();stage()}})];
 function panel(){
   const a=$('#panel'),p=page(),T=mode==='template',top=a.scrollTop;a.replaceChildren();if(!p)return a.append('Tambahkan file template dari sidebar.');
   const i=[...sel][0],e=p.items[i];
@@ -242,8 +277,9 @@ async function stage(){
   const box=(e,d)=>(Object.assign(d.style,{left:e.x*k+'px',top:e.y*k+'px',width:e.w*k+'px',height:e.h*k+'px'}),d);
   const nodes=await Promise.all(p.items.map(async(e,i)=>{
     const d=node(e,k);d.dataset.i=i;
-    if(e.type==='text')d.append(h('div',{textContent:e.text}));
+    if(e.type==='text')d.append(spans(e,k));
     else d.append(e.img?h('img',{src:await crop(e)}):mode==='document'?h('img',{src:PH}):h('div',{className:'plus',textContent:'+'}));
+    if(e.locked&&mode==='template')d.append(h('b',{className:'lock',textContent:'🔒'}));
     d.onpointerdown=ev=>down(ev,i,k);
     return d;
   }));
@@ -258,7 +294,8 @@ function handles(p,k){
     Object.assign(d.style,{left:(e.x+e.w*(has('w')?0:has('e')?1:.5))*k+'px',top:(e.y+e.h*(has('n')?0:has('s')?1:.5))*k+'px',cursor:dir+'-resize'});
     d.onpointerdown=ev=>{ev.preventDefault();let r;
       const el=$(`.el[data-i="${i}"]`),mk=$('.mark');
-      onpointermove=m=>{const dx=(m.clientX-ev.clientX)/k,dy=(m.clientY-ev.clientY)/k;
+      onpointermove=m=>{let dx=(m.clientX-ev.clientX)/k,dy=(m.clientY-ev.clientY)/k;$('#stage').classList.add('dragging');
+        const sx=has('w')||has('e')?snapAxis([(has('w')?e.x:e.x+e.w)+dx],'x','w',sel,k):{d:0},sy=has('n')||has('s')?snapAxis([(has('n')?e.y:e.y+e.h)+dy],'y','h',sel,k):{d:0};dx+=sx.d;dy+=sy.d;guides(sx.at,sy.at,k);
         const w=Math.max(5,e.w+(has('e')?dx:has('w')?-dx:0)),ht=Math.max(5,e.h+(has('s')?dy:has('n')?-dy:0));
         r={x:has('w')?e.x+e.w-w:e.x,y:has('n')?e.y+e.h-ht:e.y,w,h:ht};
         for(const n of [el,mk])Object.assign(n.style,{left:r.x*k+'px',top:r.y*k+'px',width:r.w*k+'px',height:r.h*k+'px'})};
@@ -279,8 +316,11 @@ function down(ev,i,k){
   if(!T&&e.type==='image'&&!e.img){render();return setImage(i)}
   let dx=0,dy=0;
   const nodes=T?[...$('#stage').children].filter(c=>c.className==='el'&&sel.has(+c.dataset.i)):[];
-  onpointermove=m=>{dx=m.clientX-ev.clientX;dy=m.clientY-ev.clientY;nodes.forEach(c=>c.style.translate=`${dx}px ${dy}px`)};
-  onpointerup=async()=>{onpointermove=onpointerup=null;
+  const box=[...sel].map(j=>p.items[j]),span=(a,s)=>{const lo=Math.min(...box.map(t=>t[a])),hi=Math.max(...box.map(t=>t[a]+t[s]));return[lo,(lo+hi)/2,hi]};
+  onpointermove=m=>{dx=m.clientX-ev.clientX;dy=m.clientY-ev.clientY;
+    if(T){$('#stage').classList.add('dragging');const sx=snapAxis(span('x','w').map(v=>v+dx/k),'x','w',sel,k),sy=snapAxis(span('y','h').map(v=>v+dy/k),'y','h',sel,k);dx+=sx.d*k;dy+=sy.d*k;guides(sx.at,sy.at,k)}
+    nodes.forEach(c=>c.style.translate=`${dx}px ${dy}px`)};
+  onpointerup=async()=>{onpointermove=onpointerup=null;$('#stage').classList.remove('dragging');
     if(!dx&&!dy)return render();
     if(T)return change(q=>sel.forEach(j=>{const t=q.items[j];t.x=+(t.x+dx/k).toFixed(2);t.y=+(t.y+dy/k).toFixed(2)}));
     if(e.type!=='image')return;
@@ -289,5 +329,22 @@ function down(ev,i,k){
     change(q=>{const t=q.items[i];if(f.rx>.5)t.px=lim((e.px??.5)-lx/f.rx);if(f.ry>.5)t.py=lim((e.py??.5)-ly/f.ry)});
   };
 }
-function render(){save();document.title=`TemplateMaker v${version} — ${mode==='template'?meta.name:'Dokumen'}`;side();panel();stage()}
+function tools(){
+  const tog=(t,on,fn)=>{const b=btn(t,fn);if(on)b.className='on';return b};
+  $('#tools').replaceChildren(tog('🧲 Snap',snap,()=>{snap=!snap;tools()}),tog('▦ Grid',grid,()=>{grid=!grid;$('#stage').classList.toggle('grid',grid);tools()}),
+    btn('Salin',copyEl,'Ctrl+C'),btn('Tempel',()=>pasteEl(),'Ctrl+V'),btn('Duplikat',()=>pasteEl([...sel].map(i=>page().items[i])),'Ctrl+D'),
+    ...(mode==='template'?[btn('Hapus',delEl,'Delete'),btn('🔒/🔓',()=>sel.size&&change(q=>{const v=![...sel].every(i=>q.items[i].locked);sel.forEach(i=>q.items[i].locked=v)})),btn('▲',()=>move(1),'Naikkan layer'),btn('▼',()=>move(-1),'Turunkan layer')]:[]));
+}
+// cari garis terdekat (tepi/tengah kanvas dan elemen lain)
+function snapAxis(vals,axis,size,skip,k){
+  const p=page(),other=p.items.filter((_,i)=>!skip.has(i)),lines=[0,p[size]/2,p[size],...other.flatMap(e=>[e[axis],e[axis]+e[size]/2,e[axis]+e[size]])];
+  let best={d:0,at:null},min=6/k;
+  if(snap)for(const v of vals)for(const l of lines)if(Math.abs(l-v)<min){min=Math.abs(l-v);best={d:l-v,at:l}}
+  return best;
+}
+function guides(x,y,k){
+  const s=$('#stage');s.querySelectorAll('.guide').forEach(g=>g.remove());
+  for(const [at,pos,cls] of [[x,'left','v'],[y,'top','hz']])if(at!=null){const g=h('div',{className:'guide '+cls});g.style[pos]=at*k+'px';s.append(g)}
+}
+function render(){tools();save();document.title=`TemplateMaker v${version} — ${mode==='template'?meta.name:'Dokumen'}`;side();panel();stage()}
 render();
