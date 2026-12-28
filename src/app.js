@@ -42,7 +42,7 @@ function travel(from,into){
 onkeydown=e=>{
   if(/INPUT|TEXTAREA/.test(e.target.tagName))return;const k=e.key.toLowerCase();
   if(k==='delete'&&mode==='template')return delEl();if(!e.ctrlKey)return;
-  if(k==='c')return copyEl();if(k==='v')return pasteEl();if(k==='d'){e.preventDefault();return pasteEl([...sel].map(i=>page().items[i]))}
+  if(k==='c')return copyEl();if(k==='d'){e.preventDefault();return pasteEl([...sel].map(i=>page().items[i]))}
   if(k==='z'&&!e.shiftKey)travel(undo,redo);else if(k==='y'||k==='z')travel(redo,undo);else return;e.preventDefault();
 };
 
@@ -108,13 +108,43 @@ function retext(e,t){
   e.text=t;
 }
 let clip=[],snap=false,grid=false;
-const copyEl=()=>{clip=[...sel].map(i=>clone(page().items[i]))};
+const copyEl=()=>{navigator.clipboard.writeText('TemplateMaker').catch(()=>{});clip=[...sel].map(i=>clone(page().items[i]))};
 const pasteEl=(src=clip)=>{if(!src.length||!page())return;change(p=>{const n=p.items.length;p.items.push(...src.map(e=>({...clone(e),x:e.x+10,y:e.y+10,locked:false})));sel=new Set(src.map((_,i)=>n+i))})};
 const delEl=()=>sel.size&&change(q=>{q.items=q.items.filter((e,j)=>!sel.has(j));sel.clear()});
 const dupPage=()=>{if(!page())return;mark();const c={...clone(page()),id:uid()};c.name+=' (salinan)';list().splice(cur+1,0,c);show(cur+1)};
 const delPage=()=>{if(!page())return;mark();list().splice(cur,1);if(!templates.length)templates.push(blank());show(Math.max(0,Math.min(cur,list().length-1)))};
 const importFont=()=>pick('.ttf,.otf,.woff,.woff2',async f=>{try{const x={name:f.name.replace(/\.\w+$/,''),data:await dataURL(f)};await addFont(x);fonts.push(x);store().put(fonts,'fonts');render()}catch{alert('Font tidak bisa dibaca')}});
 const importMenu=()=>h('details',{},h('summary',{textContent:'[+] Import'}),btn('Import file template',()=>openTpl()),btn('Import font',importFont));
+// isi placeholder kosong dulu; sisanya jadi gambar baru di tengah, seukuran gambar terakhir
+async function putImages(files,first){
+  if(!page())return;const urls=await Promise.all(files.map(dataURL));
+  change(p=>{
+    const empty=p.items.flatMap((e,i)=>e.type==='image'&&!e.img&&!e.locked&&i!==first?[i]:[]);
+    const targets=first==null?empty:[first,...empty];
+    let last=p.items.findLast(e=>e.type==='image'&&!e.locked),id;
+    urls.forEach((img,n)=>{
+      const fill={img,px:.5,py:.5,zoom:1,rot:0,fh:false,fv:false,notes:[]};
+      if(n<targets.length){id=targets[n];last=Object.assign(p.items[id],fill)}
+      else{const w=last?.w??200,ht=last?.h??150,off=(n-targets.length)*12;
+        id=p.items.push({type:'image',label:'Gambar '+(p.items.length+1),x:(p.w-w)/2+off,y:(p.h-ht)/2+off,w,h:ht,...fill})-1}
+    });
+    sel=new Set([id]);
+  });
+}
+const images=list=>[...list||[]].filter(f=>f.type.startsWith('image/'));
+const picked=()=>{const i=[...sel][0],e=page()?.items[i];return sel.size===1&&e.type==='image'&&!e.locked?i:null};
+ondragover=e=>e.preventDefault();
+ondrop=e=>{
+  e.preventDefault();const files=images(e.dataTransfer.files);if(!files.length)return;
+  const i=e.target.closest?.('.el')?.dataset.i,t=page()?.items[i];
+  putImages(files,t&&t.type==='image'&&!t.img&&!t.locked?+i:undefined);
+};
+addEventListener('paste',e=>{
+  const files=images(e.clipboardData.files);
+  if(files.length){e.preventDefault();const i=picked();return putImages(i==null?files:files.slice(0,1),i??undefined)}
+  if(!/INPUT|TEXTAREA/.test(e.target.tagName))pasteEl();
+});
+let lastClick={};
 function node(e,k){
   const d=h('div',{className:'el'});
   Object.assign(d.style,{left:e.x*k+'px',top:e.y*k+'px',width:e.w*k+'px',height:e.h*k+'px',fontSize:(e.size||12)*k+'px',color:e.color||'',fontWeight:e.bold?'bold':'',textAlign:e.align||'left',fontFamily:`"${e.font||'Arial'}"`,
@@ -313,7 +343,8 @@ function down(ev,i,k){
   if(!T&&e.locked)return;
   if(ev.shiftKey){sel.has(i)?sel.delete(i):sel.add(i);return render()}
   if(!sel.has(i))sel=new Set([i]);
-  if(!T&&e.type==='image'&&!e.img){render();return setImage(i)}
+  // klik = pilih (lalu bisa paste); klik dua kali = pilih file
+  if(e.type==='image'&&!e.img&&!e.locked){const now=Date.now(),twice=lastClick.i===i&&now-lastClick.at<500;lastClick={i,at:now};if(twice)return setImage(i)}
   let dx=0,dy=0;
   const nodes=T?[...$('#stage').children].filter(c=>c.className==='el'&&sel.has(+c.dataset.i)):[];
   const box=[...sel].map(j=>p.items[j]),span=(a,s)=>{const lo=Math.min(...box.map(t=>t[a])),hi=Math.max(...box.map(t=>t[a]+t[s]));return[lo,(lo+hi)/2,hi]};
