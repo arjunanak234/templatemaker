@@ -50,16 +50,16 @@ onkeydown=e=>{
 const pick=(accept,fn)=>h('input',{type:'file',accept,onchange:e=>e.target.files[0]&&fn(e.target.files[0])}).click();
 const dataURL=f=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result);x.readAsDataURL(f)});
 const cache=new Map();
-async function crop(e,notes=true){
+async function crop(e,notes=true,res=2){
   if(!e.img)return null;
-  const key=JSON.stringify([e.w,e.h,e.zoom,e.px,e.py,e.rot,e.fh,e.fv,notes&&e.notes]);
+  const key=JSON.stringify([e.w,e.h,e.zoom,e.px,e.py,e.rot,e.fh,e.fv,notes&&e.notes,res]);
   const m=cache.get(e.img)||cache.set(e.img,new Map()).get(e.img);if(m.has(key))return m.get(key);
   const im=new Image();im.src=e.img;await im.decode();
-  const c=h('canvas',{width:Math.round(e.w*2),height:Math.round(e.h*2)}),g=c.getContext('2d'),f=fit(e,c.width,c.height,im);
+  const c=h('canvas',{width:Math.round(e.w*res),height:Math.round(e.h*res)}),g=c.getContext('2d'),f=fit(e,c.width,c.height,im);
   g.translate(c.width/2,c.height/2);g.rotate(f.t);g.scale(e.fh?-1:1,e.fv?-1:1);
   g.drawImage(im,-im.width*f.k/2+f.rx*(.5-(e.px??.5)),-im.height*f.k/2+f.ry*(.5-(e.py??.5)),im.width*f.k,im.height*f.k);
   g.setTransform(1,0,0,1,0,0);if(notes)draw(c,e.notes);
-  const url=c.toDataURL('image/png');if(m.size>3)m.clear();m.set(key,url);return url;
+  const url=res>2?encode(c):c.toDataURL('image/png');if(m.size>3)m.clear();m.set(key,url);return url;
 }
 // skala "cover" dan ruang geser untuk gambar yang diputar
 function fit(e,W,H,im){
@@ -173,18 +173,34 @@ function add(type){
 }
 async function exportDoc(f){
   if(!doc.length)return alert('Tambahkan halaman di mode Dokumen dulu');
-  const pages=await Promise.all(doc.map(async p=>({...p,items:await Promise.all(p.items.map(async e=>e.type==='image'?{...e,img:null,notes:null,src:await crop(e)||h('canvas',{width:Math.max(1,Math.round(e.w)),height:Math.max(1,Math.round(e.h))}).toDataURL('image/png')}:e))})));
+  const pages=await Promise.all(doc.map(async p=>({...p,items:await Promise.all(p.items.map(async e=>e.type==='image'?{...e,img:null,notes:null,src:await crop(e,true,4)||h('canvas',{width:Math.max(1,Math.round(e.w)),height:Math.max(1,Math.round(e.h))}).toDataURL('image/png')}:e))})));
   alert(await window.api.export(f,pages,fonts).catch(e=>'Gagal: '+e.message));
 }
+// JPEG bila tidak transparan, PNG bila ada bagian transparan
+function encode(c){const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=4)if(d[i]<255)return c.toDataURL('image/png');return c.toDataURL('image/jpeg',.9)}
+const slimmed=new Map();
+async function slim(url){
+  if(url.length<2e5||/^data:image\/(svg|gif)/.test(url))return url;if(slimmed.has(url))return slimmed.get(url);
+  const im=new Image();im.src=url;await im.decode();
+  const k=Math.min(1,3000/Math.max(im.width,im.height)),c=h('canvas',{width:Math.round(im.width*k),height:Math.round(im.height*k)});
+  c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+  const out=encode(c),best=out.length<url.length?out:url;slimmed.set(url,best);return best;
+}
+async function pack(format,name,pages,used){
+  const assets=[],ref=async url=>{const u=await slim(url);let n=assets.indexOf(u);if(n<0)n=assets.push(u)-1;return'@'+n},out=[];
+  for(const p of pages){const items=[];for(const e of p.items)items.push(e.img?{...e,img:await ref(e.img)}:e);out.push({...p,items})}
+  return JSON.stringify({format,version:2,name,pages:out,assets,fonts:fonts.filter(f=>used.has(f.name))});
+}
+const unpack=text=>{const t=JSON.parse(text);for(const p of t.pages||[])for(const e of p.items)if(e.img?.[0]==='@')e.img=t.assets[+e.img.slice(1)];return t};
 // laporan (.tmdoc): draf otomatis tersimpan di perangkat, file manual bisa dibuka lagi
 const rememberDoc=()=>{if(!dmeta.path)return;drecent=[{...dmeta},...drecent.filter(r=>r.path!==dmeta.path)].slice(0,8);store().put(drecent,'drecent')};
 async function saveDoc(as){
   const used=new Set(doc.flatMap(p=>p.items.flatMap(e=>[e.font,...(e.runs||[]).map(r=>r.font)])));
-  const json=JSON.stringify({format:'templatemaker-doc',name:dmeta.name,pages:doc,fonts:fonts.filter(f=>used.has(f.name))});
+  const json=await pack('templatemaker-doc',dmeta.name,doc,used);
   try{const r=await window.api.saveTpl(json,dmeta.name,as?null:dmeta.path,'tmdoc');if(!r)return;dmeta=r;rememberDoc();render();flush()}catch(x){alert('Gagal menyimpan: '+x.message)}
 }
 async function openDoc(path){
-  try{const r=await window.api.openTpl(path,'tmdoc');if(!r)return;const t=JSON.parse(r.text);if(t.format!=='templatemaker-doc')throw Error('bukan file laporan');
+  try{const r=await window.api.openTpl(path,'tmdoc');if(!r)return;const t=unpack(r.text);if(t.format!=='templatemaker-doc')throw Error('bukan file laporan');
     for(const f of t.fonts||[])if(!fonts.some(x=>x.name===f.name)){await addFont(f);fonts.push(f);store().put(fonts,'fonts')}
     mark();doc=fresh(t.pages);dmeta={name:r.name,path:r.path};rememberDoc();sel.clear();show(0)}
   catch(x){alert('Gagal membuka: '+x.message)}
@@ -194,7 +210,7 @@ addEventListener('pagehide',flush);document.addEventListener('visibilitychange',
 function remember(){recent=[{path:meta.path,name:meta.name},...recent.filter(r=>r.path!==meta.path)].slice(0,8);store().put(recent,'recent')}
 async function saveTpl(as){
   const used=new Set(templates.flatMap(p=>p.items.map(e=>e.font)));
-  const json=JSON.stringify({format:'templatemaker',name:meta.name,pages:templates,fonts:fonts.filter(f=>used.has(f.name))});
+  const json=await pack('templatemaker',meta.name,templates,used);
   try{const r=await window.api.saveTpl(json,meta.name,as?null:meta.path,'tmpl');if(!r)return;meta=r;remember();render()}catch(x){alert('Gagal menyimpan: '+x.message)}
 }
 const fresh=(pages,extra)=>clone(pages).map(p=>({...p,...extra,id:uid()}));
@@ -207,7 +223,7 @@ async function useTpl(t,path){
     doc.push(...ps)}
 }
 async function openTpl(path){
-  try{const r=await window.api.openTpl(path,'tmpl');if(!r)return;const t=JSON.parse(r.text);if(!t.pages?.length)throw Error('bukan file template');
+  try{const r=await window.api.openTpl(path,'tmpl');if(!r)return;const t=unpack(r.text);if(!t.pages?.length)throw Error('bukan file template');
     await useTpl(t,r.path);meta.path===r.path&&(meta.name=r.name);recent=[{path:r.path,name:r.name},...recent.filter(x=>x.path!==r.path)].slice(0,8);store().put(recent,'recent');render()}
   catch(x){alert('Gagal membuka: '+x.message)}
 }
@@ -304,7 +320,7 @@ function panel(){
       row(btn('Naikkan layer',()=>move(1)),btn('Turunkan layer',()=>move(-1))));
     if(sel.size===1){
       const num=(label,k)=>field(`${label} (${unit})`,+(e[k]/U[unit]).toFixed(3),(v,q)=>q.items[i][k]=k==='w'||k==='h'?Math.max(1,v*U[unit]):v*U[unit]);
-      a.append(field('Nama layer',e.label||'',(v,q)=>q.items[i].label=v,'text'),num('X','x'),num('Y','y'),num('Lebar','w'),num('Tinggi','h'),...(e.type==='image'?imageTools(e,i):textbox(e,i)));
+      a.append(field('Nama layer',e.label||'',(v,q)=>q.items[i].label=v,'text'),num('X','x'),num('Y','y'),num('Lebar','w'),num('Tinggi','h'),field('Sudut kotak (°)',e.angle||0,(v,q)=>q.items[i].angle=v),...(e.type==='image'?imageTools(e,i):textbox(e,i)));
     }
     a.append(btn('Hapus elemen',()=>change(q=>{q.items=q.items.filter((_,j)=>!sel.has(j));sel.clear()})));
   }else{
@@ -334,24 +350,34 @@ async function stage(){
   }));
   if(n!==seq)return; // sudah ada render yang lebih baru
   scale=k;$('#pct').textContent=Math.round(k*100)+'%';s.style.width=p.w*k+'px';s.style.height=p.h*k+'px';
-  s.replaceChildren(...nodes,...[...sel].filter(i=>p.items[i]).map(i=>box(p.items[i],h('div',{className:'mark'}))),...handles(p,k));
+  s.replaceChildren(...nodes,...[...sel].filter(i=>p.items[i]).map(i=>box(p.items[i],h('div',{className:'mark',style:`transform:rotate(${p.items[i].angle||0}deg)`}))),...handles(p,k));
 }
 function handles(p,k){
   const i=[...sel][0],e=p.items[i];if(mode!=='template'||sel.size!==1||!e)return[];
-  return['nw','n','ne','e','se','s','sw','w'].map(dir=>{
+  const place=(n,r)=>Object.assign(n.style,{left:r.x*k+'px',top:r.y*k+'px',width:r.w*k+'px',height:r.h*k+'px',transform:`rotate(${r.angle||0}deg)`});
+  const frame=h('div',{className:'frame'});place(frame,e);
+  const drag=(d,calc)=>d.onpointerdown=ev=>{ev.preventDefault();ev.stopPropagation();let r;
+    const all=[$(`.el[data-i="${i}"]`),$('.mark'),frame];
+    onpointermove=m=>{$('#stage').classList.add('dragging');r={...e,...calc(m,ev)};all.forEach(n=>place(n,r))};
+    onpointerup=()=>{onpointermove=onpointerup=null;$('#stage').classList.remove('dragging');guides(null,null,k);if(r)change(q=>{for(const c of ['x','y','w','h','angle'])if(r[c]!=null)q.items[i][c]=+r[c].toFixed(2)})};
+  };
+  const a=(e.angle||0)*Math.PI/180,C=Math.cos(a),S=Math.sin(a);
+  for(const dir of ['nw','n','ne','e','se','s','sw','w']){
     const has=c=>dir.includes(c),d=h('div',{className:'handle'});
-    Object.assign(d.style,{left:(e.x+e.w*(has('w')?0:has('e')?1:.5))*k+'px',top:(e.y+e.h*(has('n')?0:has('s')?1:.5))*k+'px',cursor:dir+'-resize'});
-    d.onpointerdown=ev=>{ev.preventDefault();let r;
-      const el=$(`.el[data-i="${i}"]`),mk=$('.mark');
-      onpointermove=m=>{let dx=(m.clientX-ev.clientX)/k,dy=(m.clientY-ev.clientY)/k;$('#stage').classList.add('dragging');
-        const sx=has('w')||has('e')?snapAxis([(has('w')?e.x:e.x+e.w)+dx],'x','w',sel,k):{d:0},sy=has('n')||has('s')?snapAxis([(has('n')?e.y:e.y+e.h)+dy],'y','h',sel,k):{d:0};dx+=sx.d;dy+=sy.d;guides(sx.at,sy.at,k);
-        const w=Math.max(5,e.w+(has('e')?dx:has('w')?-dx:0)),ht=Math.max(5,e.h+(has('s')?dy:has('n')?-dy:0));
-        r={x:has('w')?e.x+e.w-w:e.x,y:has('n')?e.y+e.h-ht:e.y,w,h:ht};
-        for(const n of [el,mk])Object.assign(n.style,{left:r.x*k+'px',top:r.y*k+'px',width:r.w*k+'px',height:r.h*k+'px'})};
-      onpointerup=()=>{onpointermove=onpointerup=null;if(r)change(q=>{for(const c in r)q.items[i][c]=+r[c].toFixed(2)})};
-    };
-    return d;
-  });
+    Object.assign(d.style,{left:(has('w')?0:has('e')?100:50)+'%',top:(has('n')?0:has('s')?100:50)+'%',cursor:dir+'-resize'});
+    drag(d,(m,ev)=>{
+      const sx=(m.clientX-ev.clientX)/k,sy=(m.clientY-ev.clientY)/k;let dx=sx*C+sy*S,dy=sy*C-sx*S;
+      if(!e.angle){const gx=has('w')||has('e')?snapAxis([(has('w')?e.x:e.x+e.w)+dx],'x','w',sel,k):{d:0},gy=has('n')||has('s')?snapAxis([(has('n')?e.y:e.y+e.h)+dy],'y','h',sel,k):{d:0};dx+=gx.d;dy+=gy.d;guides(gx.at,gy.at,k)}
+      const w=Math.max(5,e.w+(has('e')?dx:has('w')?-dx:0)),ht=Math.max(5,e.h+(has('s')?dy:has('n')?-dy:0));
+      const lx=(w-e.w)/2*(has('w')?-1:has('e')?1:0),ly=(ht-e.h)/2*(has('n')?-1:has('s')?1:0); // sisi seberang tetap diam
+      return{w,h:ht,x:e.x+e.w/2+lx*C-ly*S-w/2,y:e.y+e.h/2+lx*S+ly*C-ht/2};
+    });
+    frame.append(d);
+  }
+  const rot=h('div',{className:'handle rot',title:'Putar (Shift = per 15°)'});
+  drag(rot,m=>{const b=$('#stage').getBoundingClientRect();let g=Math.atan2(m.clientY-b.top-(e.y+e.h/2)*k,m.clientX-b.left-(e.x+e.w/2)*k)*180/Math.PI+90;
+    const step=m.shiftKey||snap?15:1;g=Math.round(g/step)*step;return{angle:((g+540)%360)-180}});
+  frame.append(rot);return[frame];
 }
 function down(ev,i,k){
   ev.preventDefault();document.activeElement.blur();
@@ -365,7 +391,7 @@ function down(ev,i,k){
   // klik = pilih (lalu bisa paste); klik dua kali = pilih file
   if(e.type==='image'&&!e.img&&!e.locked){const now=Date.now(),twice=lastClick.i===i&&now-lastClick.at<500;lastClick={i,at:now};if(twice)return setImage(i)}
   let dx=0,dy=0;
-  const nodes=T?[...$('#stage').children].filter(c=>c.className==='el'&&sel.has(+c.dataset.i)):[];
+  const nodes=T?[...$('#stage').children].filter(c=>c.className==='el'?sel.has(+c.dataset.i):c.className==='mark'||c.className==='frame'):[];
   const box=[...sel].map(j=>p.items[j]),span=(a,s)=>{const lo=Math.min(...box.map(t=>t[a])),hi=Math.max(...box.map(t=>t[a]+t[s]));return[lo,(lo+hi)/2,hi]};
   onpointermove=m=>{dx=m.clientX-ev.clientX;dy=m.clientY-ev.clientY;
     if(T){$('#stage').classList.add('dragging');const sx=snapAxis(span('x','w').map(v=>v+dx/k),'x','w',sel,k),sy=snapAxis(span('y','h').map(v=>v+dy/k),'y','h',sel,k);dx+=sx.d*k;dy+=sy.d*k;guides(sx.at,sy.at,k)}
@@ -401,5 +427,8 @@ const mobile=matchMedia('(max-width:800px)');
 $('#menu').onclick=()=>$('#side').classList.toggle('open');
 window.tmRender=p=>{const d=h('div',{});d.style.cssText=`position:fixed;left:-99999px;top:0;width:${p.w}px;height:${p.h}px;overflow:hidden;background:#fff`;
   for(const e of p.items){const n=node(e,1);n.style.outline='none';if(e.type==='text')n.append(spans(e,1));else if(e.src)n.append(h('img',{src:e.src}));d.append(n)}return d};
-function render(){tools();save();document.title=`TemplateMaker v${version} — ${mode==='template'?meta.name:'Dokumen'}`;side();panel();if(mobile.matches&&page())$('#panel').append(...layers(page()));stage()}
+const scrollers=()=>[...document.querySelectorAll('#side,#panel,#layers,select[size]')];
+function render(){
+  const pos=scrollers().map(x=>x.scrollTop),put=()=>scrollers().forEach((x,i)=>x.scrollTop=pos[i]||0);
+  requestAnimationFrame(put);setTimeout(put,30);tools();save();document.title=`TemplateMaker v${version} — ${mode==='template'?meta.name:'Dokumen'}`;side();panel();if(mobile.matches&&page())$('#panel').append(...layers(page()));put();stage()}
 render();

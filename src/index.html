@@ -10,7 +10,7 @@ html,body{height:100%;margin:0}body{display:flex;font:13px "Segoe UI",sans-serif
 .el{box-sizing:border-box;display:flex;flex-direction:column;line-height:1.2}.el>div{flex-shrink:0;min-width:0}.el>img{flex:none}.handle{position:absolute;width:9px;height:9px;margin:-5px 0 0 -5px;background:#fff;border:1px solid #2563eb;touch-action:none}
 button.on{background:#2563eb;color:#fff}fieldset{display:flex;flex-direction:column;gap:5px}fieldset.on{border-color:#2563eb}
 dialog{max-width:80vw}#thumbs{display:flex;flex-wrap:wrap;gap:12px;max-height:60vh;overflow:auto;padding:8px 0}.thumb{position:relative;width:150px;overflow:hidden;background:#fff;border:1px solid #ccd}.pick{flex-direction:column}
-.el span{white-space:inherit}.lock{position:absolute;right:1px;top:1px;font-size:11px}.dragging .mark,.dragging .handle{display:none}.dragging .el{outline-color:transparent}
+.el span{white-space:inherit}.lock{position:absolute;right:1px;top:1px;font-size:11px}.dragging .handle{display:none}.dragging .mark{outline:1px solid #2563eb80;background:none}.dragging .el{outline:1px solid #2563eb40}.frame{position:absolute;pointer-events:none}.frame .handle{pointer-events:auto}.handle.rot{left:50%;top:-22px;border-radius:50%;cursor:grab}
 .guide{position:absolute;pointer-events:none;background:#e0218a}.guide.v{top:0;bottom:0;width:1px}.guide.hz{left:0;right:0;height:1px}
 #stage.grid::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#0002 1px,transparent 1px) 0 0/10% 10%,linear-gradient(#0002 1px,transparent 1px) 0 0/10% 10%}
 .plus{display:grid;place-items:center;height:100%;font-size:28px;color:#2563eb}
