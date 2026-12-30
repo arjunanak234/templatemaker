@@ -9,8 +9,10 @@ async function pdf(pages,fonts=[]){
   const css=pages.map((p,i)=>`@page p${i}{size:${p.w}pt ${p.h}pt;margin:0}`).join('');
   const body=pages.map((p,i)=>`<div style="page:p${i};position:relative;width:${p.w}pt;height:${p.h}pt;overflow:hidden;break-after:page">`+
     p.items.map(e=>{const s=`position:absolute;left:${e.x}pt;top:${e.y}pt;width:${e.w}pt;height:${e.h}pt`;
-      return e.type==='image'?(e.src?`<img src="${e.src}" style="${s}">`:''):
-      `<div style="${s};font:${e.bold?'bold ':''}${e.size}pt '${String(e.font||'Arial').replace(/["'<>;]/g,'')}';color:${e.color||'#000'};text-align:${e.align||'left'};white-space:pre-wrap;overflow:hidden">${String(e.text).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</div>`}).join('')+'</div>').join('');
+      if(e.type==='image')return e.src?`<img src="${e.src}" style="${s}">`:'';
+      const esc=v=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/["']/g,''),span=q=>`<span style="font:${q.italic?'italic ':''}${q.bold?'bold ':''}${q.size}pt '${esc(q.font||'Arial')}';color:${esc(q.color||'#000')};text-decoration:${q.underline?'underline ':''}${q.strike?'line-through':''}">${String(q.t).replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>`;
+      const [l,t,r,b]=e.pad||[0,0,0,0],v={middle:'center',bottom:'flex-end'}[e.valign]||'flex-start';
+      return `<div style="${s};box-sizing:border-box;display:flex;flex-direction:column;justify-content:${v};padding:${t}pt ${r}pt ${b}pt ${l}pt;line-height:${e.line||1.2};transform:rotate(${e.angle||0}deg);font:${e.bold?'bold ':''}${e.size}pt/${e.line||1.2} '${String(e.font||'Arial').replace(/["'<>;]/g,'')}';color:${e.color||'#000'};text-align:${e.align||'left'};white-space:${e.nowrap?'pre':'pre-wrap'};overflow:hidden"><div>${(e.runs||[{t:e.text}]).map(q=>span({...e,...q})).join('')}</div></div>`}).join('')+'</div>').join('');
   const tmp=path.join(app.getPath('temp'),'tm-export.html');
   await fs.writeFile(tmp,`<meta charset="utf-8"><style>${fonts.map(f=>`@font-face{font-family:"${f.name}";src:url(${f.data})}`).join('')}body{margin:0}${css}</style>${body}`);
   await w.loadFile(tmp);
@@ -18,15 +20,15 @@ async function pdf(pages,fonts=[]){
   const out=await w.webContents.printToPDF({preferCSSPageSize:true,printBackground:true});
   w.destroy();return out;
 }
-const filters=[{name:'Template',extensions:['tmpl']}];
-const info=p=>({path:p,name:path.basename(p,'.tmpl')});
+const filtersOf=x=>[{name:x==='tmdoc'?'Laporan':'Template',extensions:[x]}];
+const info=p=>({path:p,name:path.basename(p,path.extname(p))});
 ipcMain.handle('version',()=>app.getVersion());
-ipcMain.handle('save-tpl',async(_,json,name,file)=>{
-  if(!file?.endsWith('.tmpl')){const r=await dialog.showSaveDialog({defaultPath:name+'.tmpl',filters});if(r.canceled)return;file=r.filePath}
+ipcMain.handle('save-tpl',async(_,json,name,file,ext)=>{const filters=filtersOf(ext);
+  if(!file?.endsWith('.'+ext)){const r=await dialog.showSaveDialog({defaultPath:name+'.'+ext,filters});if(r.canceled)return;file=r.filePath}
   await fs.writeFile(file,json);return info(file);
 });
-ipcMain.handle('open-tpl',async(_,file)=>{
-  if(!file?.endsWith('.tmpl')){const r=await dialog.showOpenDialog({filters,properties:['openFile']});if(r.canceled)return;file=r.filePaths[0]}
+ipcMain.handle('open-tpl',async(_,file,ext)=>{const filters=filtersOf(ext);
+  if(!file?.endsWith('.'+ext)){const r=await dialog.showOpenDialog({filters,properties:['openFile']});if(r.canceled)return;file=r.filePaths[0]}
   return{...info(file),text:await fs.readFile(file,'utf8')};
 });
 ipcMain.handle('import-xlsx',(_,buf)=>exporters.importXlsx(buf));
