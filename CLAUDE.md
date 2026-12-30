@@ -13,3 +13,5 @@ Alur: mode Template (halaman bernama, kanvas mm/pt/px, kotak teks dan gambar pre
 Elemen `locked` tampil dan ikut export, tetapi tidak muncul di form Dokumen. Import: `src/import.js` (PPTX, DOCX), `importXlsx` di export.js. Anotasi: `src/annotate.js`.
 Keterbatasan: PPTX satu ukuran slide; XLSX posisi teks dibulatkan ke grid 10pt.
 Saat proses selesai, akhiri balasan dengan: ✳️ ✅ 🐙
+
+- Android: Capacitor, `node scripts/www.js`; `src/mobile.js` menggantikan preload. Format .tmpl/.tmdoc sama di Windows dan Android. APK ditandatangani dengan secret ANDROID_KEYSTORE.

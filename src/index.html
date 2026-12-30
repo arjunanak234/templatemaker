@@ -1,4 +1,4 @@
-<!doctype html><meta charset="utf-8"><title>TemplateMaker</title>
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>TemplateMaker</title>
 <style>
 html,body{height:100%;margin:0}body{display:flex;font:13px "Segoe UI",sans-serif;background:#eef0f3;color:#1c2430}
 #side,#panel{width:250px;flex:none;overflow:auto;padding:10px;background:#fff;border-right:1px solid #ccd;display:flex;flex-direction:column;gap:5px}
@@ -16,8 +16,16 @@ dialog{max-width:80vw}#thumbs{display:flex;flex-wrap:wrap;gap:12px;max-height:60
 .plus{display:grid;place-items:center;height:100%;font-size:28px;color:#2563eb}
 #layers div{padding:5px 8px;border-bottom:1px solid #e3e6ea;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#layers .on{background:#2563eb;color:#fff}
 label{display:flex;justify-content:space-between;gap:8px}label input,label select{width:120px}textarea{min-height:60px}
+.mobile{display:none}
+@media (max-width:800px){
+body{flex-direction:column;padding-top:env(safe-area-inset-top);height:100%;box-sizing:border-box}.mobile{display:block}
+#view{order:-1;flex:none;height:48%;padding:0 8px 8px;border-bottom:2px solid #aab}#zoom{flex-wrap:nowrap;overflow-x:auto}#tools{display:flex;gap:4px}#zoom button{flex:none;min-height:34px;min-width:34px}
+#panel{width:auto;flex:1;min-height:0;border:0}button,input,select{min-height:36px}
+#side{position:fixed;top:0;bottom:0;left:0;z-index:20;padding-top:calc(10px + env(safe-area-inset-top));transform:translateX(-105%);transition:transform .2s}#side.open{transform:none;box-shadow:0 0 30px #0006}
+.handle{width:14px;height:14px;margin:-7px 0 0 -7px}
+}
 </style>
 <div id="side"></div><div id="panel"></div>
-<div id="view"><div id="zoom"><button id="out">−</button> <span id="pct"></span> <button id="in">+</button> <button id="fit">Fit</button> <span id="tools"></span></div><div id="stage"></div></div>
+<div id="view"><div id="zoom"><button id="menu" class="mobile">☰</button> <button id="out">−</button> <span id="pct"></span> <button id="in">+</button> <button id="fit">Fit</button> <span id="tools"></span></div><div id="stage"></div></div>
 <script src="../node_modules/jszip/dist/jszip.min.js"></script><script src="../node_modules/docx-preview/dist/docx-preview.min.js"></script>
 <script type="module" src="app.js"></script>

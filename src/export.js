@@ -11,9 +11,9 @@ exports.pptx=async pages=>{
       {...box,rotate:((e.angle||0)+360)%360,margin:(([l,t,r,b])=>[l,r,b,t])(e.pad||[0,0,0,0]),valign:e.valign||'top',align:e.align||'left'});
     else if(e.src)s.addImage({...box,data:e.src});
   }}
-  return p.write({outputType:'nodebuffer'});
+  return p.write({outputType:'uint8array'});
 };
-exports.docx=pages=>docx.Packer.toBuffer(new docx.Document({sections:pages.map(pg=>({
+exports.docx=pages=>docx.Packer[typeof window==='undefined'?'toBuffer':'toBlob'](new docx.Document({sections:pages.map(pg=>({
   properties:{page:{size:{width:Math.round(pg.w*20),height:Math.round(pg.h*20)},margin:{top:0,bottom:0,left:0,right:0}}},
   children:[new docx.Paragraph({children:pg.items.filter(e=>e.type==='image'&&e.src).map(e=>new docx.ImageRun({
       type:'png',data:Buffer.from(e.src.split(',')[1],'base64'),transformation:{width:e.w*4/3,height:e.h*4/3},

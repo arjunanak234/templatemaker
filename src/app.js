@@ -11,7 +11,7 @@ const choose=(opts,val,fn)=>h('select',{onchange:e=>fn(e.target.value)},...opts.
 const clone=o=>Array.isArray(o)?o.map(clone):o&&typeof o==='object'?Object.fromEntries(Object.entries(o).map(([k,v])=>[k,clone(v)])):o;
 const uid=()=>crypto.randomUUID();
 
-let meta={name:'Template baru'},recent=[],version='',zoom=null,mode='template',unit='mm',to='kanvas',templates=[],doc=[],lib=[],fonts=[],cur=0,sel=new Set(),undo=[],redo=[];
+let dmeta={name:'Laporan baru'},drecent=[],meta={name:'Template baru'},recent=[],version='',zoom=null,mode='template',unit='mm',to='kanvas',templates=[],doc=[],lib=[],fonts=[],cur=0,sel=new Set(),undo=[],redo=[];
 const list=()=>mode==='template'?templates:doc, page=()=>list()[cur];
 const blank=()=>({name:'Halaman '+(templates.length+1),w:595.28,h:841.89,items:[]});
 
@@ -20,14 +20,15 @@ const store=()=>db.transaction('s','readwrite').objectStore('s');
 const get=k=>new Promise(r=>{const q=store().get(k);q.onsuccess=()=>r(q.result)});
 // tiap halaman disimpan terpisah; hanya halaman yang berubah yang ditulis ulang
 const saved=new WeakSet();let timer;
-function save(){clearTimeout(timer);timer=setTimeout(()=>{
+function save(){clearTimeout(timer);timer=setTimeout(flush,600)}
+function flush(){clearTimeout(timer);
   const s=store(),ids=l=>l.map(p=>{p.id??=uid();if(!saved.has(p)){s.put(p,'p:'+p.id);saved.add(p)}return p.id});
-  s.put({t:ids(templates),d:ids(doc),meta},'idx');
-},600)}
+  s.put({t:ids(templates),d:ids(doc),meta,dmeta},'idx');
+}
 const idx=await get('idx'),old=!idx&&await get('data');
 if(idx){const load=async a=>Promise.all(a.map(i=>get('p:'+i)));templates=await load(idx.t);doc=await load(idx.d);[...templates,...doc].forEach(p=>saved.add(p))}
 else if(old)({templates,doc}=old);
-if(idx?.meta)meta=idx.meta;recent=await get('recent')||[];version=await window.api.version();
+if(idx?.meta)meta=idx.meta;if(idx?.dmeta)dmeta=idx.dmeta;drecent=await get('drecent')||[];recent=await get('recent')||[];version=await window.api.version();
 lib=await get('lib')||[];fonts=await get('fonts')||[];
 const addFont=async f=>document.fonts.add(await new FontFace(f.name,`url(${f.data})`).load());
 for(const f of fonts)await addFont(f).catch(()=>{});
@@ -175,12 +176,26 @@ async function exportDoc(f){
   const pages=await Promise.all(doc.map(async p=>({...p,items:await Promise.all(p.items.map(async e=>e.type==='image'?{...e,img:null,notes:null,src:await crop(e)||h('canvas',{width:Math.max(1,Math.round(e.w)),height:Math.max(1,Math.round(e.h))}).toDataURL('image/png')}:e))})));
   alert(await window.api.export(f,pages,fonts).catch(e=>'Gagal: '+e.message));
 }
+// laporan (.tmdoc): draf otomatis tersimpan di perangkat, file manual bisa dibuka lagi
+const rememberDoc=()=>{if(!dmeta.path)return;drecent=[{...dmeta},...drecent.filter(r=>r.path!==dmeta.path)].slice(0,8);store().put(drecent,'drecent')};
+async function saveDoc(as){
+  const used=new Set(doc.flatMap(p=>p.items.flatMap(e=>[e.font,...(e.runs||[]).map(r=>r.font)])));
+  const json=JSON.stringify({format:'templatemaker-doc',name:dmeta.name,pages:doc,fonts:fonts.filter(f=>used.has(f.name))});
+  try{const r=await window.api.saveTpl(json,dmeta.name,as?null:dmeta.path,'tmdoc');if(!r)return;dmeta=r;rememberDoc();render();flush()}catch(x){alert('Gagal menyimpan: '+x.message)}
+}
+async function openDoc(path){
+  try{const r=await window.api.openTpl(path,'tmdoc');if(!r)return;const t=JSON.parse(r.text);if(t.format!=='templatemaker-doc')throw Error('bukan file laporan');
+    for(const f of t.fonts||[])if(!fonts.some(x=>x.name===f.name)){await addFont(f);fonts.push(f);store().put(fonts,'fonts')}
+    mark();doc=fresh(t.pages);dmeta={name:r.name,path:r.path};rememberDoc();sel.clear();show(0)}
+  catch(x){alert('Gagal membuka: '+x.message)}
+}
+addEventListener('pagehide',flush);document.addEventListener('visibilitychange',()=>document.hidden&&flush());
 // file template (.tmpl)
 function remember(){recent=[{path:meta.path,name:meta.name},...recent.filter(r=>r.path!==meta.path)].slice(0,8);store().put(recent,'recent')}
 async function saveTpl(as){
   const used=new Set(templates.flatMap(p=>p.items.map(e=>e.font)));
   const json=JSON.stringify({format:'templatemaker',name:meta.name,pages:templates,fonts:fonts.filter(f=>used.has(f.name))});
-  try{const r=await window.api.saveTpl(json,meta.name,as?null:meta.path);if(!r)return;meta=r;remember();render()}catch(x){alert('Gagal menyimpan: '+x.message)}
+  try{const r=await window.api.saveTpl(json,meta.name,as?null:meta.path,'tmpl');if(!r)return;meta=r;remember();render()}catch(x){alert('Gagal menyimpan: '+x.message)}
 }
 const fresh=(pages,extra)=>clone(pages).map(p=>({...p,...extra,id:uid()}));
 async function useTpl(t,path){
@@ -192,7 +207,7 @@ async function useTpl(t,path){
     doc.push(...ps)}
 }
 async function openTpl(path){
-  try{const r=await window.api.openTpl(path);if(!r)return;const t=JSON.parse(r.text);if(!t.pages?.length)throw Error('bukan file template');
+  try{const r=await window.api.openTpl(path,'tmpl');if(!r)return;const t=JSON.parse(r.text);if(!t.pages?.length)throw Error('bukan file template');
     await useTpl(t,r.path);meta.path===r.path&&(meta.name=r.name);recent=[{path:r.path,name:r.name},...recent.filter(x=>x.path!==r.path)].slice(0,8);store().put(recent,'recent');render()}
   catch(x){alert('Gagal membuka: '+x.message)}
 }
@@ -211,7 +226,7 @@ function layers(p){
 const move=d=>change(p=>{const i=[...sel][0],j=i+d;if(sel.size!==1||!p.items[j])return;[p.items[i],p.items[j]]=[p.items[j],p.items[i]];sel=new Set([j])});
 function side(){
   const p=page(),T=mode==='template';
-  const go=m=>{mode=m;sel.clear();zoom=null;show(0)};
+  const go=m=>{$('#side').classList.remove('open');mode=m;sel.clear();zoom=null;show(0)};
   const top=[row(btn('Template',()=>go('template')),btn('Dokumen',()=>go('document'))),h('h3',{textContent:T?'Mode Template':'Mode Dokumen'}),
     row(btn('↶ Undo',()=>travel(undo,redo),'Ctrl+Z'),btn('↷ Redo',()=>travel(redo,undo),'Ctrl+Y'))];
   if(T){
@@ -223,7 +238,10 @@ function side(){
       row(btn('+ Halaman',()=>addPages([blank()])),btn('Salin halaman',dupPage),btn('Hapus halaman',delPage)),
       btn('Import PDF/DOCX/PPTX/XLSX',()=>pick('.pdf,.docx,.pptx,.xlsx',importFile)),row(btn('+ Teks',()=>add('text')),btn('+ Gambar',()=>add('image'))));
   }else{
-    top.push(importMenu(),...recents());
+    top.push(title('Laporan (draf otomatis tersimpan)'),h('input',{value:dmeta.name,onchange:e=>{dmeta={name:e.target.value||'Laporan'};render()}}),
+      row(btn('Simpan',()=>saveDoc(false)),btn('Simpan sebagai',()=>saveDoc(true))),
+      row(btn('Buka laporan',()=>openDoc()),btn('Baru',()=>{mark();doc=[];dmeta={name:'Laporan baru'};show(0)})),
+      ...drecent.map(r=>btn('📄 '+r.name,()=>openDoc(r.path),r.path)),title('Template'),importMenu(),...recents());
     if(p){const groups=[...new Map(doc.map(x=>[gid(x),x.tpl||x.name]))],mine=doc.map((x,i)=>[x,i]).filter(([x])=>gid(x)===gid(p));
       top.push(title('Template di dokumen'),listbox(groups,gid(p),v=>show(doc.findIndex(x=>gid(x)===v)),3),
         btn('Hapus template ini',()=>{mark();doc=doc.filter(x=>gid(x)!==gid(p));show(0)}),
@@ -232,7 +250,8 @@ function side(){
     }
   }
   if(p)top.push(...layers(p));
-  $('#side').replaceChildren(...top);
+  $('#side').replaceChildren(btn('✕ Tutup menu',()=>$('#side').classList.remove('open')),...top);
+  $('#side').firstChild.className='mobile';
 }
 const setImage=i=>pick('image/*',async f=>{const url=await dataURL(f);change(p=>Object.assign(p.items[i],{img:url,px:.5,py:.5,zoom:1,rot:0,notes:[]}))});
 function align(axis,size,f){
@@ -362,7 +381,8 @@ function down(ev,i,k){
 }
 function tools(){
   const tog=(t,on,fn)=>{const b=btn(t,fn);if(on)b.className='on';return b};
-  $('#tools').replaceChildren(tog('🧲 Snap',snap,()=>{snap=!snap;tools()}),tog('▦ Grid',grid,()=>{grid=!grid;$('#stage').classList.toggle('grid',grid);tools()}),
+  $('#tools').replaceChildren(btn('◀',()=>cur>0&&show(cur-1)),h('span',{textContent:`${list().length?cur+1:0}/${list().length}`}),btn('▶',()=>cur<list().length-1&&show(cur+1)),
+    ...(mode==='template'?[btn('+ Teks',()=>add('text')),btn('+ Gambar',()=>add('image'))]:[]),btn('↶',()=>travel(undo,redo)),btn('↷',()=>travel(redo,undo)),tog('🧲 Snap',snap,()=>{snap=!snap;tools()}),tog('▦ Grid',grid,()=>{grid=!grid;$('#stage').classList.toggle('grid',grid);tools()}),
     btn('Salin',copyEl,'Ctrl+C'),btn('Tempel',()=>pasteEl(),'Ctrl+V'),btn('Duplikat',()=>pasteEl([...sel].map(i=>page().items[i])),'Ctrl+D'),
     ...(mode==='template'?[btn('Hapus',delEl,'Delete'),btn('🔒/🔓',()=>sel.size&&change(q=>{const v=![...sel].every(i=>q.items[i].locked);sel.forEach(i=>q.items[i].locked=v)})),btn('▲',()=>move(1),'Naikkan layer'),btn('▼',()=>move(-1),'Turunkan layer')]:[]));
 }
@@ -377,5 +397,9 @@ function guides(x,y,k){
   const s=$('#stage');s.querySelectorAll('.guide').forEach(g=>g.remove());
   for(const [at,pos,cls] of [[x,'left','v'],[y,'top','hz']])if(at!=null){const g=h('div',{className:'guide '+cls});g.style[pos]=at*k+'px';s.append(g)}
 }
-function render(){tools();save();document.title=`TemplateMaker v${version} — ${mode==='template'?meta.name:'Dokumen'}`;side();panel();stage()}
+const mobile=matchMedia('(max-width:800px)');
+$('#menu').onclick=()=>$('#side').classList.toggle('open');
+window.tmRender=p=>{const d=h('div',{});d.style.cssText=`position:fixed;left:-99999px;top:0;width:${p.w}px;height:${p.h}px;overflow:hidden;background:#fff`;
+  for(const e of p.items){const n=node(e,1);n.style.outline='none';if(e.type==='text')n.append(spans(e,1));else if(e.src)n.append(h('img',{src:e.src}));d.append(n)}return d};
+function render(){tools();save();document.title=`TemplateMaker v${version} — ${mode==='template'?meta.name:'Dokumen'}`;side();panel();if(mobile.matches&&page())$('#panel').append(...layers(page()));stage()}
 render();
